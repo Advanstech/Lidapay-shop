@@ -1,7 +1,7 @@
 // Static help content for the Support Center. Contact channels are the
 // live actions; category FAQs and deep links are curated and kept in sync
 // with the actual feature set.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/router/app_router.dart';
 import '../legal/legal_content.dart' show supportEmail, supportPhoneDial;

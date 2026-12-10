@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Section heading with an optional caption and a ghost "See all" affordance.
 class SectionHeader extends StatelessWidget {

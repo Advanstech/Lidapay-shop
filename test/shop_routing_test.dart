@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/features/dashboard/screens/dashboard_screen.dart';
 import 'package:lidapay_app/features/dashboard/widgets/flash_deals_carousel.dart';

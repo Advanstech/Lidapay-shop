@@ -1,5 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Product artwork from either the bundled catalog or a live API URL. Remote
 /// images can 404 or still be uploading, so a failed load keeps the layout

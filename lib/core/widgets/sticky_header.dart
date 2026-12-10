@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Fixed-height `SliverPersistentHeaderDelegate` that pins a top bar or
 /// filter strip to the top of a `CustomScrollView` and adds a subtle shadow
