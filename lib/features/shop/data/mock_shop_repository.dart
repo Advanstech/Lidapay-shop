@@ -214,6 +214,43 @@ class MockShopRepository implements ShopRepository {
     return _buildCart();
   }
 
+  /// Mirrors the backend tariff: GHS 25 main Accra base covering 3 kg, then
+  /// GHS 5 per started additional kilogram. Missing product weights fall back
+  /// to 0.5 kg each and mark the quote as estimated.
+  @override
+  Future<DeliveryQuote> getDeliveryQuote(
+    ShippingAddress shippingAddress,
+  ) async {
+    await Future<void>.delayed(_latency);
+    final cart = _buildCart();
+    var weight = 0.0;
+    var estimated = false;
+    final estimatedItems = <String>[];
+    for (final item in cart.items) {
+      final productWeight = item.product.weightKg;
+      if (productWeight == null || productWeight <= 0) {
+        estimated = true;
+        estimatedItems.add(item.product.name);
+      }
+      weight += (productWeight ?? 0.5) * item.quantity;
+    }
+    final extraKg = weight > 3 ? (weight - 3).ceil() : 0;
+    final fee = 25 + extraKg * 5.0;
+    return DeliveryQuote(
+      subtotal: cart.subtotal,
+      discount: cart.discount,
+      deliveryFee: fee,
+      total: cart.subtotal - cart.discount + fee,
+      productsTotal: cart.subtotal,
+      locationCode: 'main_accra',
+      totalWeightKg: weight,
+      weightEstimated: estimated,
+      estimatedWeightItems: estimatedItems,
+      estimatedDurationMinutes: 45,
+      estimatedDistanceKm: 8.6,
+    );
+  }
+
   ShopOrder? _lastOrder;
 
   @override
@@ -342,20 +379,19 @@ class MockShopRepository implements ShopRepository {
     return ShopOrderTracking(
       orderId: id,
       status: order.status,
-      carrier: order.carrier ?? 'Advansis Logistics',
+      carrier: order.carrier ?? 'Frank Courier',
       trackingNumber: order.trackingNumber ?? 'TRK-${order.reference}',
+      courierDriver: CourierDriver(
+        name: 'King Nabla',
+        phoneMasked: '***-***-3201',
+        vehicleType: 'Motorbike',
+      ),
       events: [
         TrackingTimelineEvent(
-          status: 'delivered',
-          message: 'Package arrived at destination hub',
-          location: 'Accra North Hub',
-          timestamp: now.subtract(const Duration(hours: 1)),
-        ),
-        TrackingTimelineEvent(
-          status: 'out_for_delivery',
-          message: 'Package handed over to dispatch rider',
-          location: 'Accra Distribution Center',
-          timestamp: now.subtract(const Duration(hours: 4)),
+          status: 'placed',
+          message: 'Order placed & payment settled via Mobile Money',
+          location: 'LidaPay Online',
+          timestamp: order.placedAt,
         ),
         TrackingTimelineEvent(
           status: 'processing',
@@ -364,10 +400,18 @@ class MockShopRepository implements ShopRepository {
           timestamp: now.subtract(const Duration(hours: 18)),
         ),
         TrackingTimelineEvent(
-          status: 'placed',
-          message: 'Order placed & payment settled via Mobile Money',
-          location: 'LidaPay Online',
-          timestamp: order.placedAt,
+          status: 'out_for_delivery',
+          message: 'Package handed over to dispatch rider',
+          location: 'Accra Distribution Center',
+          timestamp: now.subtract(const Duration(hours: 4)),
+        ),
+        TrackingTimelineEvent(
+          status: 'delivered',
+          message: 'Package arrived at destination hub',
+          location: 'Accra North Hub',
+          recipientName: 'Ama Mensah',
+          handoverMethod: 'household_member',
+          timestamp: now.subtract(const Duration(hours: 1)),
         ),
       ],
       lastDriverLocation: order.status == 'shipped'

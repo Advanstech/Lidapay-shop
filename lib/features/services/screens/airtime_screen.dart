@@ -1,10 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/feedback_views.dart';
@@ -820,6 +822,18 @@ class _AirtimeScreenState extends ConsumerState<AirtimeScreen>
     }
   }
 
+  /// Parks the sender on Home while the recipient is still deciding. The
+  /// waiting screen would otherwise hold them on a countdown they cannot act
+  /// on; the dashboard card carries the same live clock and reopens it.
+  void _handOffToHome() {
+    ref.read(paymentSessionProvider.notifier).reset();
+    // Never dispose the wallet-debit session while it is mid-flight.
+    if (!ref.read(lidaValueTopupProvider.notifier).isRunning) {
+      ref.invalidate(lidaValueTopupProvider);
+    }
+    if (mounted) context.go(AppRoutes.home);
+  }
+
   /// Refresh the ledger, points, Lida Value and dashboard summary so the
   /// newly settled top-up and its accrued LidaPoints show immediately.
   void _invalidateActivityFeeds() {
@@ -1038,6 +1052,7 @@ class _AirtimeScreenState extends ConsumerState<AirtimeScreen>
           serviceLabel: 'airtime',
           icon: Icons.call_rounded,
           onDone: () => Navigator.of(context).pop(),
+          onMinimize: _handOffToHome,
           onNewTransaction: _continueAnotherTransaction,
         );
       }
@@ -1165,9 +1180,11 @@ class _AirtimeScreenState extends ConsumerState<AirtimeScreen>
 
   Widget _buildCountryStep(bool isDark, Color cardBg) {
     final scheme = Theme.of(context).colorScheme;
-    final countries = _mergedCountries(
-      ref.watch(countriesProvider).valueOrNull,
-    );
+    final countriesAsync = ref.watch(countriesProvider);
+    final countries = _mergedCountries(countriesAsync.valueOrNull);
+    // The live catalogue merges in after the static entries, so a search for a
+    // destination that only exists there has nothing to match yet.
+    final catalogueLoading = countriesAsync.isLoading;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _autoSelectUserCountry(countries);
     });
@@ -1266,6 +1283,16 @@ class _AirtimeScreenState extends ConsumerState<AirtimeScreen>
           ),
           const SizedBox(height: 12),
         ],
+        if (catalogueLoading || filtered.isEmpty)
+          CountryCatalogueStatus(
+            loading: catalogueLoading,
+            query: _countryQuery,
+            hasResults: filtered.isNotEmpty,
+            onClearQuery: () {
+              _countrySearch.clear();
+              setState(() => _countryQuery = '');
+            },
+          ),
       ],
     );
   }

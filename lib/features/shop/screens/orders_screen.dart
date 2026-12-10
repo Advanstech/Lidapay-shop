@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,14 +13,30 @@ import '../data/shop_models.dart';
 import '../providers.dart';
 import '../widgets/driver_location_map.dart';
 
-void _openOrderDetailSheet(BuildContext context, ShopOrder order) {
-  showModalBottomSheet(
+void _openOrderDetailSheet(
+  BuildContext context,
+  ShopOrder order, {
+  VoidCallback? onClosed,
+}) {
+  showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _OrderDetailSheet(order: order),
-  );
+    // The body scrolls, so the route's own drag never wins the gesture arena —
+    // the sheet below owns the pull-down instead.
+    enableDrag: false,
+    builder: (_) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.9,
+      minChildSize: 0.45,
+      maxChildSize: 0.9,
+      snap: true,
+      shouldCloseOnMinExtent: true,
+      builder: (context, scrollController) =>
+          _OrderDetailSheet(order: order, scrollController: scrollController),
+    ),
+  ).whenComplete(() => onClosed?.call());
 }
 
 class OrdersScreen extends ConsumerStatefulWidget {
@@ -32,8 +48,41 @@ class OrdersScreen extends ConsumerStatefulWidget {
   ConsumerState<OrdersScreen> createState() => _OrdersScreenState();
 }
 
-class _OrdersScreenState extends ConsumerState<OrdersScreen> {
+class _OrdersScreenState extends ConsumerState<OrdersScreen>
+    with WidgetsBindingObserver {
   bool _didOpenInitialOrder = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Reopening the orders screen must not show courier statuses that went
+    // stale while another screen was in front — courier progress has no
+    // push channel. The provider survives between visits, so refresh quietly
+    // once it already holds rows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(ordersControllerProvider).hasValue) {
+        ref.read(ordersControllerProvider.notifier).refresh();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(ordersControllerProvider.notifier).refresh();
+    }
+  }
+
+  void _refreshOrders() =>
+      ref.read(ordersControllerProvider.notifier).refresh();
 
   void _maybeOpenInitialOrder(List<ShopOrder>? orders) {
     final targetId = widget.initialOrderId?.trim();
@@ -55,7 +104,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
     final selected = matchedOrder;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _openOrderDetailSheet(context, selected);
+      _openOrderDetailSheet(context, selected, onClosed: _refreshOrders);
     });
   }
 
@@ -163,7 +212,10 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
                         ),
                       );
                     }
-                    return _OrderCard(order: s.items[index]);
+                    return _OrderCard(
+                      order: s.items[index],
+                      onClosed: _refreshOrders,
+                    );
                   },
                 ),
               ),
@@ -341,9 +393,13 @@ class _EmptyOrders extends StatelessWidget {
 }
 
 class _OrderCard extends ConsumerWidget {
-  const _OrderCard({required this.order});
+  const _OrderCard({required this.order, this.onClosed});
 
   final ShopOrder order;
+
+  /// Called after the tracking sheet closes so the list picks up whatever
+  /// progress happened while it was open.
+  final VoidCallback? onClosed;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -380,7 +436,8 @@ class _OrderCard extends ConsumerWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => _openOrderDetailSheet(context, order),
+          onTap: () =>
+              _openOrderDetailSheet(context, order, onClosed: onClosed),
           borderRadius: BorderRadius.circular(20),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -571,9 +628,13 @@ class _OrderThumb extends StatelessWidget {
 }
 
 class _OrderDetailSheet extends ConsumerWidget {
-  const _OrderDetailSheet({required this.order});
+  const _OrderDetailSheet({required this.order, this.scrollController});
 
   final ShopOrder order;
+
+  /// Owned by the enclosing [DraggableScrollableSheet] — see
+  /// `_openOrderDetailSheet` — so the tracking body can be pulled down too.
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -581,6 +642,13 @@ class _OrderDetailSheet extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final trackingAsync = ref.watch(orderTrackingProvider(order.id));
+    // The list row is a snapshot from when the screen loaded; the tracking
+    // poll is the live source for courier status, carrier and tracking number.
+    final liveTracking = trackingAsync.valueOrNull;
+    final liveStatus = liveTracking?.status ?? order.status;
+    final liveCarrier = liveTracking?.carrier ?? order.carrier;
+    final liveTrackingNumber =
+        liveTracking?.trackingNumber ?? order.trackingNumber;
 
     return Container(
       decoration: BoxDecoration(
@@ -589,6 +657,7 @@ class _OrderDetailSheet extends ConsumerWidget {
       ),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       child: SingleChildScrollView(
+        controller: scrollController,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -647,15 +716,15 @@ class _OrderDetailSheet extends ConsumerWidget {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _StatusPill(status: order.status),
-                if (order.trackingNumber != null)
+                _StatusPill(status: liveStatus),
+                if (liveTrackingNumber != null)
                   Tooltip(
                     message: 'Copy tracking number',
                     child: InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () {
                         Clipboard.setData(
-                          ClipboardData(text: order.trackingNumber!),
+                          ClipboardData(text: liveTrackingNumber),
                         );
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -677,7 +746,7 @@ class _OrderDetailSheet extends ConsumerWidget {
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
-                                '${order.carrier != null ? '${order.carrier} · ' : ''}${order.trackingNumber}',
+                                '${liveCarrier != null ? '$liveCarrier · ' : ''}$liveTrackingNumber',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -738,6 +807,12 @@ class _OrderDetailSheet extends ConsumerWidget {
                       DriverLocationMap(location: tracking.lastDriverLocation!),
                       const SizedBox(height: 14),
                     ],
+                    // The rider card appears from `driver_assigned` onwards —
+                    // name, masked phone and vehicle only, by design.
+                    if (tracking.courierDriver != null) ...[
+                      _CourierDriverCard(driver: tracking.courierDriver!),
+                      const SizedBox(height: 14),
+                    ],
                     if (tracking.deliveredAt != null ||
                         tracking.estimatedDeliveryDate != null)
                       Padding(
@@ -770,11 +845,14 @@ class _OrderDetailSheet extends ConsumerWidget {
                           ],
                         ),
                       ),
+                    // Oldest first: the timeline reads top to bottom the way
+                    // the parcel moved, with the newest step (and its dot)
+                    // closing the line.
                     for (var i = 0; i < tracking.events.length; i++)
                       _TrackingEventRow(
                         event: tracking.events[i],
                         isLast: i == tracking.events.length - 1,
-                        isLatest: i == 0,
+                        isLatest: i == tracking.events.length - 1,
                       ),
                   ],
                 );
@@ -1018,7 +1096,97 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-/// Timeline row for a tracking event — dot + connector line.
+/// "Your rider" card for `courierDriver`. The backend only ever exposes a
+/// name, a masked phone and a plain vehicle description — there is no
+/// dialable number, partner driver id or registration to act on.
+class _CourierDriverCard extends StatelessWidget {
+  const _CourierDriverCard({required this.driver});
+
+  final CourierDriver driver;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final vehicle = driver.vehicleLabel;
+    final phone = driver.phoneMasked;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.primaryTint.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: const Icon(
+              Icons.two_wheeler_rounded,
+              color: AppColors.primary,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'YOUR RIDER',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  vehicle.isEmpty ? driver.name : '${driver.name} · $vehicle',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (phone != null && phone.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.phone_iphone_rounded,
+                          size: 13,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          phone,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Timeline row for a tracking event — dot + connector line. Real courier
+/// events often arrive without `message`, so the row always shows the status
+/// label, then the partner's message/location only when present.
 class _TrackingEventRow extends StatelessWidget {
   const _TrackingEventRow({
     required this.event,
@@ -1026,17 +1194,24 @@ class _TrackingEventRow extends StatelessWidget {
     required this.isLatest,
   });
 
-  final dynamic event;
+  final TrackingTimelineEvent event;
   final bool isLast;
   final bool isLatest;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final warning = event.isWarning;
     final time = event.timestamp != null
         ? DateFormat('dd MMM · HH:mm').format(event.timestamp!)
         : '';
-    final dotColor = isLatest ? AppColors.primary : scheme.outlineVariant;
+    final dotColor = warning
+        ? scheme.error
+        : isLatest
+        ? AppColors.primary
+        : scheme.outlineVariant;
+    final detail = event.detail;
+    final proof = event.proofOfDelivery;
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1050,7 +1225,7 @@ class _TrackingEventRow extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: dotColor,
-                  border: isLatest
+                  border: isLatest && !warning
                       ? Border.all(
                           color: AppColors.primary.withValues(alpha: 0.3),
                           width: 3,
@@ -1075,18 +1250,53 @@ class _TrackingEventRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    event.message.toString(),
+                    event.title,
                     style: TextStyle(
                       fontWeight: isLatest ? FontWeight.w800 : FontWeight.w600,
                       fontSize: 13.5,
+                      color: warning ? scheme.error : null,
                     ),
                   ),
+                  if (detail != null)
+                    Text(
+                      detail,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
                   if (event.location != null)
                     Text(
-                      event.location.toString(),
+                      event.location!,
                       style: TextStyle(
                         fontSize: 12,
                         color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  if (proof != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.verified_rounded,
+                            size: 14,
+                            color: AppColors.success,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              proof,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.success,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   if (time.isNotEmpty)

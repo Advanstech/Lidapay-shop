@@ -32,6 +32,8 @@ class PendingTopupScreen extends ConsumerStatefulWidget {
     required this.serviceLabel,
     required this.icon,
     required this.onDone,
+    this.onMinimize,
+    this.autoMinimizeAfter = const Duration(seconds: 5),
     this.onNewTransaction,
     this.newTransactionLabel = 'Continue transaction',
   });
@@ -46,6 +48,19 @@ class PendingTopupScreen extends ConsumerStatefulWidget {
   final IconData icon;
   final VoidCallback onDone;
 
+  /// Hands the sender back to Home after [autoMinimizeAfter] instead of
+  /// parking them on a three-minute countdown they cannot act on. Nothing is
+  /// cancelled — the background tracker and the dashboard card pick up
+  /// [pending], so the wait finishes on its own and alerts them when it does.
+  ///
+  /// Left null when the screen is opened on purpose from that card, so
+  /// watching the countdown stays a choice rather than an interruption.
+  final VoidCallback? onMinimize;
+
+  /// How long the sender may watch before [onMinimize] fires. Zero disables
+  /// the hand-off entirely.
+  final Duration autoMinimizeAfter;
+
   /// Optional action allowing the sender to start another transaction right
   /// away while this parked top-up continues polling in the background.
   final VoidCallback? onNewTransaction;
@@ -57,6 +72,17 @@ class PendingTopupScreen extends ConsumerStatefulWidget {
 
 class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
   Timer? _ticker;
+
+  /// Drives [PendingTopupScreen.onMinimize] a few seconds after the window
+  /// opens, so the sender is never held on a screen with nothing to do.
+  Timer? _handoffTimer;
+
+  /// Time left on the hand-off strip — also its progress source.
+  Duration _handoffLeft = Duration.zero;
+
+  /// True once the hand-off ran or the sender chose to stay; the strip and
+  /// its timer are done either way.
+  bool _handoffOver = false;
 
   /// The window length as observed when this screen mounted. The API only
   /// publishes `expiresAt`, so the arc is drawn against the span actually
@@ -79,6 +105,7 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
     super.initState();
     _activeWaitingCtrl = ref.read(activeWaitingTopupOrderIdProvider.notifier);
     _syncWindow();
+    _armHandoff();
     // No window means no countdown band to track; the status provider still
     // drives rebuilds when the transfer settles.
     if (_hasWindow) {
@@ -92,6 +119,7 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
         topupOrderId: widget.pending.topupOrderId,
         recipient: widget.recipientLabel,
         serviceLabel: widget.serviceLabel,
+        expiresAt: widget.pending.expiresAt,
       );
     });
   }
@@ -99,6 +127,7 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _handoffTimer?.cancel();
     final id = widget.pending.topupOrderId;
     Future<void>.microtask(() {
       if (_activeWaitingCtrl.mounted && _activeWaitingCtrl.state == id) {
@@ -150,6 +179,72 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
   }
 
   bool get _settling => _band == 3;
+
+  /// A window that still has time on it is the only case worth handing off
+  /// from: once it has closed the transfer is about to settle and bouncing
+  /// the sender away would only add motion.
+  bool get _handoffArmed =>
+      widget.onMinimize != null &&
+      widget.autoMinimizeAfter > Duration.zero &&
+      _hasWindow &&
+      _remainingNow > Duration.zero;
+
+  bool get _showHandoff => !_handoffOver && _handoffArmed;
+
+  void _armHandoff() {
+    if (!_handoffArmed) return;
+    _handoffLeft = widget.autoMinimizeAfter;
+    _handoffTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _handoffTick(),
+    );
+  }
+
+  void _handoffTick() {
+    if (!mounted) {
+      _stopHandoff();
+      return;
+    }
+    // Settled underneath us — the result view owns the screen now.
+    final status = ref
+        .read(topupStatusTrackerProvider(widget.pending.topupOrderId))
+        .valueOrNull;
+    if (status?.isTerminal == true) {
+      setState(_stopHandoff);
+      return;
+    }
+    final next = _handoffLeft - const Duration(seconds: 1);
+    if (next > Duration.zero) {
+      setState(() => _handoffLeft = next);
+      return;
+    }
+    setState(_stopHandoff);
+    _handOff();
+  }
+
+  void _stopHandoff() {
+    _handoffTimer?.cancel();
+    _handoffTimer = null;
+    _handoffOver = true;
+  }
+
+  /// The same promise the footer makes — "runs in the background" — kept
+  /// automatically, with the dashboard card left holding the live countdown.
+  void _handOff() {
+    final handOff = widget.onMinimize;
+    if (handOff == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        content: Text(
+          'Still waiting on ${widget.recipientLabel} — follow it from the '
+          'card on Home.',
+        ),
+      ),
+    );
+    handOff();
+  }
 
   Future<void> _copyReference() async {
     await Clipboard.setData(ClipboardData(text: widget.pending.topupOrderId));
@@ -226,6 +321,17 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
           subtitle: widget.amountLabel,
           onBack: widget.onDone,
         ),
+        if (_showHandoff) ...[
+          const SizedBox(height: 12),
+          _HandoffStrip(
+            remaining: _handoffLeft,
+            total: widget.autoMinimizeAfter,
+            accent: AppColors.primary,
+            surface: surface,
+            border: border,
+            onStay: () => setState(_stopHandoff),
+          ),
+        ],
         const SizedBox(height: 10),
         _CountdownHero(
           expiresAt: widget.pending.expiresAt,
@@ -356,6 +462,96 @@ class _PendingTopupScreenState extends ConsumerState<PendingTopupScreen> {
           style: TextStyle(color: muted, fontSize: 11.5, height: 1.4),
         ),
       ],
+    );
+  }
+}
+
+/// Five-second, cancellable "we'll take it from here" strip. Sits above the
+/// countdown so the sender sees the hand-off coming and can veto it with one
+/// tap — an automatic navigation nobody was warned about reads as a bug.
+class _HandoffStrip extends StatelessWidget {
+  const _HandoffStrip({
+    required this.remaining,
+    required this.total,
+    required this.onStay,
+    required this.accent,
+    required this.surface,
+    required this.border,
+  });
+
+  final Duration remaining;
+  final Duration total;
+  final VoidCallback onStay;
+  final Color accent;
+  final Color surface;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
+    final progress = total.inMilliseconds <= 0
+        ? 0.0
+        : (remaining.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 10),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(AppRadii.chip),
+        border: Border.all(color: accent.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.picture_in_picture_alt_rounded,
+                size: 16,
+                color: accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Taking you Home in ${seconds}s — this keeps running',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.3,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: onStay,
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Stay',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 3,
+                backgroundColor: accent.withValues(alpha: 0.14),
+                valueColor: AlwaysStoppedAnimation<Color>(accent),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1266,8 +1462,8 @@ class _TerminalView extends StatelessWidget {
             AppColors.error,
             'Could not be delivered',
             '${Formatters.friendlyFailureReason(status.failedReason)}\n\n'
-            'If you were charged, contact support with reference '
-            '${status.topupOrderId}.',
+                'If you were charged, contact support with reference '
+                '${status.topupOrderId}.',
           );
 
     return Center(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/core/widgets/app_button.dart';
 import 'package:lidapay_app/features/shell/main_shell.dart';
@@ -111,9 +111,16 @@ void main() {
     await tester.tap(find.text('Confirm pin'));
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
 
-    await tester.ensureVisible(find.text('Continue to Payment'));
+    // The destination is priced before the order exists — the quote sheet
+    // shows the exact total the customer accepts.
+    await tester.ensureVisible(find.text('Review & Continue'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Continue to Payment'));
+    await tester.tap(find.text('Review & Continue'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    expect(find.text('Review delivery'), findsOneWidget);
+    expect(find.text('Total to pay'), findsOneWidget);
+    await tester.tap(find.textContaining('Place order ·'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
     // GTPay debitwallet is still on GTBank's test bed, so the shop sheet

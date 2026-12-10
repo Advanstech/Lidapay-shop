@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -870,89 +870,92 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
         const SizedBox(height: 16),
         AutofillGroup(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final boxWidth = ((constraints.maxWidth - (5 * 8)) / 6).clamp(
-                40.0,
-                54.0,
-              );
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // Six flexible boxes with 8 px gaps. Sizing each box from the pane
+          // width overflowed on narrow layouts (a 240 px web pane forced the
+          // boxes past the edge), so they shrink to fit instead.
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 364),
+              child: Row(
+                spacing: 8,
                 children: List.generate(6, (index) {
                   final hasValue = _otpControllers[index].text.isNotEmpty;
                   final isFocused = _otpFocusNodes[index].hasFocus;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    width: boxWidth,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: isFocused
-                          ? [
-                              BoxShadow(
-                                color: scheme.primary.withValues(alpha: 0.18),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: TextFormField(
-                      key: ValueKey('otp_box_$index'),
-                      controller: _otpControllers[index],
-                      focusNode: _otpFocusNodes[index],
-                      enabled: !_sendingOtp && !_loading,
-                      textAlign: TextAlign.center,
-                      keyboardType: TextInputType.number,
-                      textInputAction: index == 5
-                          ? TextInputAction.done
-                          : TextInputAction.next,
-                      autofillHints: index == 0
-                          ? const [AutofillHints.oneTimeCode]
-                          : null,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: scheme.onSurface,
+                  return Flexible(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: isFocused
+                            ? [
+                                BoxShadow(
+                                  color: scheme.primary.withValues(alpha: 0.18),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ]
+                            : null,
                       ),
-                      decoration: InputDecoration(
-                        counterText: '',
-                        filled: true,
-                        fillColor: hasValue
-                            ? scheme.primary.withValues(alpha: 0.08)
-                            : scheme.surfaceContainerHighest.withValues(
-                                alpha: 0.45,
-                              ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 15,
+                      child: TextFormField(
+                        key: ValueKey('otp_box_$index'),
+                        controller: _otpControllers[index],
+                        focusNode: _otpFocusNodes[index],
+                        enabled: !_sendingOtp && !_loading,
+                        textAlign: TextAlign.center,
+                        keyboardType: TextInputType.number,
+                        textInputAction: index == 5
+                            ? TextInputAction.done
+                            : TextInputAction.next,
+                        autofillHints: index == 0
+                            ? const [AutofillHints.oneTimeCode]
+                            : null,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(6),
+                        ],
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.onSurface,
                         ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(
-                            color: hasValue
-                                ? scheme.primary.withValues(alpha: 0.55)
-                                : scheme.outlineVariant.withValues(alpha: 0.5),
-                            width: hasValue ? 1.5 : 1.0,
+                        decoration: InputDecoration(
+                          counterText: '',
+                          filled: true,
+                          fillColor: hasValue
+                              ? scheme.primary.withValues(alpha: 0.08)
+                              : scheme.surfaceContainerHighest.withValues(
+                                  alpha: 0.45,
+                                ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 15,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(
+                              color: hasValue
+                                  ? scheme.primary.withValues(alpha: 0.55)
+                                  : scheme.outlineVariant.withValues(
+                                      alpha: 0.5,
+                                    ),
+                              width: hasValue ? 1.5 : 1.0,
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(
+                              color: scheme.primary,
+                              width: 2.0,
+                            ),
                           ),
                         ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(
-                            color: scheme.primary,
-                            width: 2.0,
-                          ),
-                        ),
+                        onChanged: (value) => _onOtpDigitChanged(index, value),
                       ),
-                      onChanged: (value) => _onOtpDigitChanged(index, value),
                     ),
                   );
                 }),
-              );
-            },
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -1287,16 +1290,20 @@ class _AuthMethodToggle extends StatelessWidget {
                               : scheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 6),
-                        Text(
-                          '6-Digit Code',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: isOtp
-                                ? FontWeight.w800
-                                : FontWeight.w600,
-                            color: isOtp
-                                ? scheme.onSurface
-                                : scheme.onSurfaceVariant,
+                        Flexible(
+                          child: Text(
+                            '6-Digit Code',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isOtp
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: isOtp
+                                  ? scheme.onSurface
+                                  : scheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ],
@@ -1320,16 +1327,20 @@ class _AuthMethodToggle extends StatelessWidget {
                               : scheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 6),
-                        Text(
-                          'Password',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: !isOtp
-                                ? FontWeight.w800
-                                : FontWeight.w600,
-                            color: !isOtp
-                                ? scheme.onSurface
-                                : scheme.onSurfaceVariant,
+                        Flexible(
+                          child: Text(
+                            'Password',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: !isOtp
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: !isOtp
+                                  ? scheme.onSurface
+                                  : scheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ],

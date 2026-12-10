@@ -67,3 +67,26 @@ separately — see the script's header comment.
 Typical loop while Frank tests: he accepts/burns an order through
 `delivered`, `available` goes empty → run `create-paid-orders.mjs` again,
 then `stamp-delivery-distance.mjs` if Routes billing still isn't live.
+
+### `drive-courier-flow.mjs <orderNumber>`
+
+Drives one paid order through the whole lifecycle itself — accept → rider →
+packed → picked_up → out_for_delivery → five GPS pings walking the branch→
+customer line → delivered — with ~1 minute of real pacing, so you can watch a
+tracking drawer fill in on an 8 s poll (signed in as the order's customer).
+
+```bash
+node drive-courier-flow.mjs LPS261209463123
+```
+
+The rider card only appears if the `driver_assigned` event body carries the
+`driver` object (name / phone / vehicle); the `/accept` body is ignored for it.
+Override the demo rider with `DRIVER_NAME` / `DRIVER_PHONE` in `.env`.
+
+Add `--hold <seconds>` to stop at `out_for_delivery` and keep posting GPS for
+that long instead of delivering, which is what you want when the rider pin has
+to be watched on the map:
+
+```bash
+node drive-courier-flow.mjs LPS261210953515 --hold 180
+```

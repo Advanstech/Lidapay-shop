@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -172,6 +173,24 @@ class OrdersController extends StateNotifier<AsyncValue<OrdersListState>> {
       loading: () => state,
     );
   }
+
+  /// Silent refresh used when the app returns to the foreground or the orders
+  /// screen is reopened. Courier progress has no push channel, so the list
+  /// would otherwise keep stale statuses; a failed refresh keeps the rows
+  /// already on screen instead of flashing a skeleton or an error page.
+  Future<void> refresh() async {
+    final generation = ++_generation;
+    final next = await AsyncValue.guard(
+      () => _repo.getOrders(page: 1, limit: _pageSize + 1),
+    );
+    if (!mounted || generation != _generation) return;
+    final rows = next.valueOrNull;
+    if (rows == null) return;
+    _page = 1;
+    state = AsyncData(
+      OrdersListState(items: rows, hasMore: rows.length > _pageSize),
+    );
+  }
 }
 
 final ordersControllerProvider =
@@ -182,25 +201,32 @@ final ordersControllerProvider =
 /// Live delivery tracking info for a specific order.
 ///
 /// Polls `GET /shop/orders/{id}/tracking` every 8s while the order detail
-/// sheet is open so courier events and the driver GPS pin stay fresh. The
-/// provider is `autoDispose`, so closing the sheet stops polling; polling
-/// also stops once the order reaches a terminal status. Transient fetch
-/// failures keep the last good payload instead of flickering the timeline.
+/// sheet is open so courier events, the driver card and the GPS pin stay
+/// fresh. The provider is `autoDispose`, so closing the sheet stops polling;
+/// polling also pauses while the app is backgrounded (courier progress has no
+/// push channel) and stops once the order reaches a terminal status. Transient
+/// fetch failures keep the last good payload instead of flickering the
+/// timeline.
 final orderTrackingProvider = StreamProvider.autoDispose
     .family<ShopOrderTracking?, String>((ref, orderId) async* {
       final repository = ref.watch(shopRepositoryProvider);
+      final lifecycle = _AppLifecycleGate();
       var disposed = false;
-      Timer? pollTimer;
-      Completer<void>? wake;
+      final stopped = Completer<void>();
       ref.onDispose(() {
         disposed = true;
-        pollTimer?.cancel();
-        if (wake != null && !wake.isCompleted) wake.complete();
+        lifecycle.dispose();
+        if (!stopped.isCompleted) stopped.complete();
       });
 
       ShopOrderTracking? last;
       var firstPoll = true;
       while (!disposed) {
+        if (!lifecycle.isForeground) {
+          await Future.any([lifecycle.nextChange(), stopped.future]);
+          continue;
+        }
+
         final tracking = await repository.getOrderTracking(orderId);
         if (tracking != null) {
           last = tracking;
@@ -211,14 +237,71 @@ final orderTrackingProvider = StreamProvider.autoDispose
         firstPoll = false;
 
         if ((tracking ?? last)?.isTerminal ?? false) return;
+        if (disposed) return;
 
-        wake = Completer<void>();
-        pollTimer = Timer(const Duration(seconds: 8), () => wake?.complete());
-        await wake.future;
-        wake = null;
-        pollTimer = null;
+        // Wait for the poll interval, a lifecycle change, or disposal. The
+        // timer is cancelled in `finally` so closing the sheet never leaves a
+        // pending timer behind.
+        final wake = Completer<void>();
+        final pollTimer = Timer(const Duration(seconds: 8), () {
+          if (!wake.isCompleted) wake.complete();
+        });
+        try {
+          await Future.any([
+            wake.future,
+            lifecycle.nextChange(),
+            stopped.future,
+          ]);
+        } finally {
+          pollTimer.cancel();
+        }
       }
     });
+
+/// Foreground/background gate for poll loops. `WidgetsBinding` reports the
+/// current state synchronously, so the loop can idle instead of polling while
+/// the app is not resumed.
+class _AppLifecycleGate with WidgetsBindingObserver {
+  _AppLifecycleGate() : _foreground = _read() {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  bool _foreground;
+  Completer<void>? _change;
+
+  static bool _read() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  bool get isForeground => _foreground;
+
+  /// Completes on the next foreground/background transition.
+  Future<void> nextChange() {
+    final pending = _change;
+    if (pending != null) return pending.future;
+    return (_change = Completer<void>()).future;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final next = state == AppLifecycleState.resumed;
+    if (next == _foreground) return;
+    _foreground = next;
+    _release();
+  }
+
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _release();
+  }
+
+  void _release() {
+    final pending = _change;
+    _change = null;
+    if (pending != null && !pending.isCompleted) pending.complete();
+  }
+}
 
 class CartController extends StateNotifier<AsyncValue<Cart>> {
   CartController(this._repository, {bool autoLoad = true})
@@ -288,7 +371,8 @@ class CartController extends StateNotifier<AsyncValue<Cart>> {
   }) async {
     // The same attempt keeps the same idempotency reference, so a retry
     // after a timeout cannot create a second order.
-    final reference = clientReference ?? _checkoutReference ?? newClientReference();
+    final reference =
+        clientReference ?? _checkoutReference ?? newClientReference();
     _checkoutReference = reference;
     try {
       final order = await _repository.checkout(

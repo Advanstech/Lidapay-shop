@@ -10,10 +10,10 @@ PODS:
   - Firebase/Messaging (12.19.3):
     - Firebase/CoreOnly
     - FirebaseMessaging (~> 12.19.0)
-  - firebase_core (5.1.0):
+  - firebase_core (5.2.0):
     - Firebase/CoreOnly (= 12.19.3)
     - Flutter
-  - firebase_messaging (17.0.1):
+  - firebase_messaging (17.1.0):
     - Firebase/Messaging (= 12.19.3)
     - firebase_core
     - Flutter
@@ -181,8 +181,8 @@ SPEC CHECKSUMS:
   connectivity_plus: cb623214f4e1f6ef8fe7403d580fdad517d2f7dd
   device_info_plus: 21fcca2080fbcd348be798aa36c3e5ed849eefbe
   Firebase: e3c5ab38229ae085490d02398d97b9f5374bbe6e
-  firebase_core: 80d50cac10fc9dff2597c55ed43e296d9a0bc90a
-  firebase_messaging: 378a914df459aea513c6642ebb531fe7d7200c94
+  firebase_core: 3dfbdbe1869428da5f0f89dc721c4ab9998357ac
+  firebase_messaging: ce26daf5b0a5b59b3819f438a39daf858a361ed5
   FirebaseCore: ab948de5d99e69aeed3cd6f5ace263ce795b2559
   FirebaseCoreInternal: 656b1c2fd5a1c5976183dc54b73deda78fb26ee3
   FirebaseInstallations: f70a49eed611f5602f373e40974b3b01556ac217

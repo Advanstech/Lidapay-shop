@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
@@ -30,6 +31,7 @@ class CartScreen extends ConsumerStatefulWidget {
 class _CartScreenState extends ConsumerState<CartScreen>
     with WidgetsBindingObserver {
   bool _checkingOut = false;
+  bool _quoting = false;
   ShopOrder? _pendingOrder;
   ShippingAddress? _pendingAddress;
 
@@ -54,10 +56,10 @@ class _CartScreenState extends ConsumerState<CartScreen>
     }
   }
 
-  /// Contract order: collect the postal delivery address (with optional map pin),
-  /// create the order via `POST /api/v1/shop/checkout` so the backend calculates
-  /// `deliveryFee` from its rate card, show the final `order.total` to the
-  /// customer, and then launch ExpressPay (`card`).
+  /// Contract order: collect the postal delivery address (with map pin),
+  /// ask the server for a delivery quote so the customer sees the exact
+  /// total, then create the order via `POST /api/v1/shop/checkout` and
+  /// launch ExpressPay (`card`). The app never computes or sends the fee.
   Future<void> _checkout() async {
     final user = ref.read(authSessionProvider)?.user;
     final cartData = ref.read(cartProvider).valueOrNull;
@@ -69,6 +71,35 @@ class _CartScreenState extends ConsumerState<CartScreen>
       initial: _pendingAddress,
     );
     if (!mounted || address == null) return;
+
+    // Quote before ordering: checkout creates the order and clears the cart,
+    // so the destination-priced total must be confirmed beforehand.
+    setState(() => _quoting = true);
+    DeliveryQuote? quote;
+    String? quoteError;
+    try {
+      quote = await ref.read(shopRepositoryProvider).getDeliveryQuote(address);
+    } on ApiException catch (e) {
+      quoteError = e.message;
+    } catch (_) {
+      quoteError = 'Could not calculate delivery for this address.';
+    }
+    if (!mounted) return;
+    setState(() => _quoting = false);
+
+    if (quote == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            quoteError ?? 'Could not calculate delivery for this address.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await _confirmQuote(quote, cartData, address);
+    if (!mounted || !confirmed) return;
 
     setState(() => _checkingOut = true);
     final order = await ref
@@ -141,6 +172,27 @@ class _CartScreenState extends ConsumerState<CartScreen>
         ),
       );
     }
+  }
+
+  /// Shows the destination-priced breakdown and returns true only when the
+  /// customer accepts that exact total.
+  Future<bool> _confirmQuote(
+    DeliveryQuote quote,
+    Cart cart,
+    ShippingAddress address,
+  ) async {
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _CheckoutQuoteSheet(
+        quote: quote,
+        itemCount: cart.itemCount,
+        address: address,
+      ),
+    );
+    return confirmed ?? false;
   }
 
   @override
@@ -337,8 +389,10 @@ class _CartScreenState extends ConsumerState<CartScreen>
                                 color: Colors.white,
                                 size: 18,
                               ),
-                              loading: _checkingOut,
-                              onPressed: _checkingOut ? null : _checkout,
+                              loading: _checkingOut || _quoting,
+                              onPressed: (_checkingOut || _quoting)
+                                  ? null
+                                  : _checkout,
                             ),
                           ],
                         ),
@@ -697,6 +751,192 @@ class _SummaryRow extends StatelessWidget {
               : style,
         ),
       ],
+    );
+  }
+}
+
+/// Pre-checkout review built from `POST /shop/delivery/quote`: the customer
+/// accepts the exact destination-priced total before an order is created.
+class _CheckoutQuoteSheet extends StatelessWidget {
+  const _CheckoutQuoteSheet({
+    required this.quote,
+    required this.itemCount,
+    required this.address,
+  });
+
+  final DeliveryQuote quote;
+  final int itemCount;
+  final ShippingAddress address;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final duration = quote.estimatedDurationMinutes;
+    final distance = quote.estimatedDistanceKm;
+    final estimatedItems = quote.estimatedWeightItems;
+
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        22,
+        12,
+        22,
+        MediaQuery.paddingOf(context).bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Review delivery',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              address.summary,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 18),
+            _SummaryRow(
+              label: 'Items ($itemCount)',
+              value: Formatters.currency(quote.subtotal),
+            ),
+            if (quote.discount > 0) ...[
+              const SizedBox(height: 8),
+              _SummaryRow(
+                label: 'Discount',
+                value: '-${Formatters.currency(quote.discount)}',
+                valueColor: AppColors.success,
+              ),
+            ],
+            const SizedBox(height: 8),
+            _SummaryRow(
+              label: 'Delivery fee',
+              value: Formatters.currency(quote.deliveryFee),
+            ),
+            const SizedBox(height: 12),
+            Divider(height: 1, color: scheme.outlineVariant),
+            const SizedBox(height: 12),
+            _SummaryRow(
+              label: 'Total to pay',
+              value: Formatters.currency(quote.total),
+              emphasized: true,
+            ),
+            if (duration != null || distance != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.schedule_rounded,
+                      size: 16,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        [
+                          if (duration != null)
+                            'Arrives in about $duration min',
+                          if (distance != null)
+                            '${distance.toStringAsFixed(1)} km route',
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            // Fallback weights never block the order — they are disclosed so
+            // the customer knows why the fee could move slightly.
+            if (quote.weightEstimated) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: AppColors.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        estimatedItems.isEmpty
+                            ? 'Estimated weight — the delivery fee is based on '
+                                  'an estimated weight for some items.'
+                            : 'Estimated weight — delivery is priced from an '
+                                  'estimated weight for: '
+                                  '${estimatedItems.take(3).join(', ')}'
+                                  '${estimatedItems.length > 3 ? '…' : ''}.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            AppButton(
+              label: 'Place order · ${Formatters.currency(quote.total)}',
+              onPressed: () => Navigator.of(context).pop(true),
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Back to cart'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

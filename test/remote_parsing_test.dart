@@ -153,34 +153,31 @@ void main() {
     expect(receipt.serviceType, 'AIRTIME');
   });
 
-  test(
-    'airtime receipt strips the provider balance from the message',
-    () async {
-      final (api, _) = await _client(
-        (_) => {
-          'status': 'OK',
-          'status-code': '00',
-          'message':
-              'You have successfully recharged 0244588584 with GHS 1.00, '
-              'you were charged GHS 1.00 and your current balance is GHS 820.50',
-          'trxn': 'b3fa7000e16711f19f19958688549607',
-          'balance_after': 820.5,
-        },
-      );
-      final receipt = await RemoteServicesRepository(api).buyLocalAirtime(
-        recipientNumber: '0244588584',
-        amount: 1,
-        networkId: '4',
-        saveToLidaValue: false,
-        clientReference: 'LDP-test-ref-clean',
-      );
+  test('airtime receipt strips the provider balance from the message', () async {
+    final (api, _) = await _client(
+      (_) => {
+        'status': 'OK',
+        'status-code': '00',
+        'message':
+            'You have successfully recharged 0244588584 with GHS 1.00, '
+            'you were charged GHS 1.00 and your current balance is GHS 820.50',
+        'trxn': 'b3fa7000e16711f19f19958688549607',
+        'balance_after': 820.5,
+      },
+    );
+    final receipt = await RemoteServicesRepository(api).buyLocalAirtime(
+      recipientNumber: '0244588584',
+      amount: 1,
+      networkId: '4',
+      saveToLidaValue: false,
+      clientReference: 'LDP-test-ref-clean',
+    );
 
-      expect(receipt.message, contains('successfully recharged'));
-      expect(receipt.message, isNot(contains('balance')));
-      expect(receipt.message, isNot(contains('820')));
-      expect(receipt.reference, 'b3fa7000e16711f19f19958688549607');
-    },
-  );
+    expect(receipt.message, contains('successfully recharged'));
+    expect(receipt.message, isNot(contains('balance')));
+    expect(receipt.message, isNot(contains('820')));
+    expect(receipt.reference, 'b3fa7000e16711f19f19958688549607');
+  });
 
   test('airtime topup rejects HTTP 201 provider failure payload', () async {
     final (api, _) = await _client(
@@ -209,22 +206,25 @@ void main() {
     );
   });
 
-  test('airtime topup rejects HTTP 201 failure message even without status', () async {
-    final (api, _) = await _client(
-      (_) => {'message': 'Network check failed locally'},
-      status: (_) => 201,
-    );
-    await expectLater(
-      RemoteServicesRepository(api).buyLocalAirtime(
-        recipientNumber: '0244954473',
-        amount: 1,
-        networkId: '4',
-        saveToLidaValue: false,
-        clientReference: 'LDP-fail-ref-2',
-      ),
-      throwsA(isA<ApiException>()),
-    );
-  });
+  test(
+    'airtime topup rejects HTTP 201 failure message even without status',
+    () async {
+      final (api, _) = await _client(
+        (_) => {'message': 'Network check failed locally'},
+        status: (_) => 201,
+      );
+      await expectLater(
+        RemoteServicesRepository(api).buyLocalAirtime(
+          recipientNumber: '0244954473',
+          amount: 1,
+          networkId: '4',
+          saveToLidaValue: false,
+          clientReference: 'LDP-fail-ref-2',
+        ),
+        throwsA(isA<ApiException>()),
+      );
+    },
+  );
 
   test(
     'global airtime normalises MSISDN and surfaces the pending decision',
@@ -658,32 +658,34 @@ void main() {
     expect(wallet.history, isEmpty);
   });
 
-  test('Lidapoint history paginates with page, limit, and total metadata', () async {
-    final (api, adapter) = await _client((options) {
-      return {
-        'items': [
-          {
-            'transactionReference': 'TXN-PAGE2-1',
-            'points': 2,
-            'type': 'commission_share',
-            'entryType': 'accrual',
-          },
-        ],
-        'pagination': {'page': 2, 'limit': 20, 'total': 45, 'totalPages': 3},
-      };
-    });
-    final page = await RemoteServicesRepository(
-      api,
-    ).getLidaPointsHistory(page: 2, limit: 20);
+  test(
+    'Lidapoint history paginates with page, limit, and total metadata',
+    () async {
+      final (api, adapter) = await _client((options) {
+        return {
+          'items': [
+            {
+              'transactionReference': 'TXN-PAGE2-1',
+              'points': 2,
+              'type': 'commission_share',
+              'entryType': 'accrual',
+            },
+          ],
+          'pagination': {'page': 2, 'limit': 20, 'total': 45, 'totalPages': 3},
+        };
+      });
+      final page = await RemoteServicesRepository(api)
+          .getLidaPointsHistory(page: 2, limit: 20);
 
-    expect(adapter.requests.single.queryParameters, {'limit': 20, 'page': 2});
-    expect(page.page, 2);
-    expect(page.limit, 20);
-    expect(page.total, 45);
-    expect(page.totalPages, 3);
-    expect(page.hasMore, isTrue);
-    expect(page.items.single.reference, 'TXN-PAGE2-1');
-  });
+      expect(adapter.requests.single.queryParameters, {'limit': 20, 'page': 2});
+      expect(page.page, 2);
+      expect(page.limit, 20);
+      expect(page.total, 45);
+      expect(page.totalPages, 3);
+      expect(page.hasMore, isTrue);
+      expect(page.items.single.reference, 'TXN-PAGE2-1');
+    },
+  );
 
   test('convert rejects a destination that breaks the spec pattern', () async {
     final (api, adapter) = await _client((_) => {'status': 'QUEUED'});
@@ -1051,48 +1053,45 @@ void main() {
     expect(order.deliveryUpdates.single.status, 'order_placed');
   });
 
-  test(
-    'shop checkout omits absent coordinates, never sends deliveryFee, and reads deliveryDistance',
-    () async {
-      final (api, adapter) = await _client(
-        (_) => {
-          'order': {
-            '_id': 'o9',
-            'orderNumber': 'LPS261116000001',
-            'subtotal': 100,
-            'deliveryFee': 15,
-            'total': 115,
-            'currency': 'GHS',
-            'deliveryDistance': {'km': 8.6, 'source': 'client'},
-          },
+  test('shop checkout omits absent coordinates, never sends deliveryFee, and reads deliveryDistance', () async {
+    final (api, adapter) = await _client(
+      (_) => {
+        'order': {
+          '_id': 'o9',
+          'orderNumber': 'LPS261116000001',
+          'subtotal': 100,
+          'deliveryFee': 15,
+          'total': 115,
+          'currency': 'GHS',
+          'deliveryDistance': {'km': 8.6, 'source': 'client'},
         },
-      );
-      final order = await RemoteShopRepository(api).checkout(
-        shippingAddress: const ShippingAddress(
-          fullName: 'Ama Mensah',
-          phone: '0244588584',
-          addressLine1: '12 Osu Avenue',
-          city: 'Accra',
-          region: 'Greater Accra',
-          country: 'Ghana',
-        ),
-        paymentMethod: 'card',
-        deliveryFee: 99,
-        deliveryDistanceKm: 8.6,
-      );
+      },
+    );
+    final order = await RemoteShopRepository(api).checkout(
+      shippingAddress: const ShippingAddress(
+        fullName: 'Ama Mensah',
+        phone: '0244588584',
+        addressLine1: '12 Osu Avenue',
+        city: 'Accra',
+        region: 'Greater Accra',
+        country: 'Ghana',
+      ),
+      paymentMethod: 'card',
+      deliveryFee: 99,
+      deliveryDistanceKm: 8.6,
+    );
 
-      final sent = adapter.requests.single.data as Map<String, dynamic>;
-      final address = sent['shippingAddress'] as Map<String, dynamic>;
-      expect(address.containsKey('latitude'), isFalse);
-      expect(address.containsKey('longitude'), isFalse);
-      expect(sent.containsKey('deliveryFee'), isFalse);
-      expect(sent['deliveryDistanceKm'], 8.6);
-      expect(order.deliveryFee, 15);
-      expect(order.total, 115);
-      expect(order.deliveryDistanceKm, 8.6);
-      expect(order.deliveryDistanceSource, 'client');
-    },
-  );
+    final sent = adapter.requests.single.data as Map<String, dynamic>;
+    final address = sent['shippingAddress'] as Map<String, dynamic>;
+    expect(address.containsKey('latitude'), isFalse);
+    expect(address.containsKey('longitude'), isFalse);
+    expect(sent.containsKey('deliveryFee'), isFalse);
+    expect(sent['deliveryDistanceKm'], 8.6);
+    expect(order.deliveryFee, 15);
+    expect(order.total, 115);
+    expect(order.deliveryDistanceKm, 8.6);
+    expect(order.deliveryDistanceSource, 'client');
+  });
 
   test('shop tracking reads deliveryUpdates with dates and address', () async {
     final (api, _) = await _client(
@@ -1129,8 +1128,7 @@ void main() {
         ],
       },
     );
-    final tracking = await RemoteShopRepository(api)
-        .getOrderTracking('o1');
+    final tracking = await RemoteShopRepository(api).getOrderTracking('o1');
 
     expect(tracking, isNotNull);
     expect(tracking!.orderNumber, 'LPS260912482913');
@@ -1149,10 +1147,212 @@ void main() {
       DateTime.parse('2026-10-21T09:05:00.000Z'),
     );
     expect(tracking.events, hasLength(2));
-    // Newest first for the timeline UI.
-    expect(tracking.events.first.status, 'shipped');
-    expect(tracking.events.first.location, 'Accra Hub');
-    expect(tracking.events.last.status, 'order_placed');
+    // Oldest first: the timeline reads in the order the parcel moved.
+    expect(tracking.events.first.status, 'order_placed');
+    expect(tracking.events.last.status, 'shipped');
+    expect(tracking.events.last.location, 'Accra Hub');
+  });
+
+  test(
+    'shop tracking parses courierDriver and delivered proof fields',
+    () async {
+      final (api, _) = await _client(
+        (_) => {
+          'orderNumber': 'LPS261209721473',
+          'status': 'delivered',
+          'carrier': 'Frank Courier',
+          'trackingNumber': 'FT-VC5OMMXRGH',
+          'courierDriver': {
+            'name': 'King Nabla',
+            'phoneMasked': '***-***-3201',
+            'vehicle': {'type': 'Motorbike', 'make': 'Bajaj', 'model': 'Boxer'},
+          },
+          'deliveryUpdates': [
+            {
+              'status': 'driver_assigned',
+              'timestamp': '2026-12-10T11:41:00.000Z',
+            },
+            {
+              'status': 'delivered',
+              'recipientName': 'Ama Mensah',
+              'handoverMethod': 'household_member',
+              'timestamp': '2026-12-10T13:19:00.000Z',
+            },
+          ],
+        },
+      );
+      final tracking = await RemoteShopRepository(api).getOrderTracking('o1');
+
+      expect(tracking!.courierDriver?.name, 'King Nabla');
+      expect(tracking.courierDriver?.phoneMasked, '***-***-3201');
+      expect(tracking.courierDriver?.vehicleLabel, 'Bajaj Boxer Motorbike');
+
+      // Real courier events arrive without `message`; the row falls back to the
+      // status label instead of rendering an empty line.
+      final driverEvent = tracking.events.first;
+      expect(driverEvent.status, 'driver_assigned');
+      expect(driverEvent.title, 'Driver Assigned');
+      expect(driverEvent.detail, isNull);
+
+      final delivered = tracking.events.last;
+      expect(delivered.proofOfDelivery, contains('Ama Mensah'));
+      expect(delivered.proofOfDelivery, contains('household member'));
+    },
+  );
+
+  test('shop tracking collapses a resent identical milestone', () async {
+    final (api, _) = await _client(
+      (_) => {
+        'status': 'delivered',
+        'deliveryUpdates': [
+          {
+            'status': 'driver_assigned',
+            'timestamp': '2026-12-10T11:41:00.000Z',
+          },
+          // Real partners repeat the event when the rider changes; without a
+          // new message or location it is the same step, not a second one.
+          {
+            'status': 'driver_assigned',
+            'timestamp': '2026-12-10T11:44:00.000Z',
+          },
+          {
+            'status': 'picked_up',
+            'location': 'Mensah Wood Ave, Accra',
+            'timestamp': '2026-12-10T12:00:00.000Z',
+          },
+          {
+            'status': 'picked_up',
+            'location': 'Ringway Estates, Osu',
+            'timestamp': '2026-12-10T12:10:00.000Z',
+          },
+        ],
+      },
+    );
+    final tracking = await RemoteShopRepository(api).getOrderTracking('o1');
+
+    expect(tracking!.events.map((e) => e.status), [
+      'driver_assigned',
+      'picked_up',
+      // A moved pickup keeps both rows — only the identical one is dropped.
+      'picked_up',
+    ]);
+    expect(tracking.events.last.location, 'Ringway Estates, Osu');
+  });
+
+  test(
+    'timeline orders milestones around an unreliable partner clock',
+    () async {
+      final (api, _) = await _client(
+        (_) => {
+          'status': 'delivered',
+          // Arrival order is not to be trusted: the courier stamps two events
+          // with a clock behind the order date, and both order milestones share
+          // one instant.
+          'deliveryUpdates': [
+            {
+              'status': 'out_for_delivery',
+              'timestamp': '2026-11-05T09:00:00.000Z',
+            },
+            {'status': 'delivered', 'timestamp': '2026-11-05T10:00:00.000Z'},
+            {'status': 'picked_up', 'timestamp': '2026-11-05T08:00:00.000Z'},
+            {
+              'status': 'payment_confirmed',
+              'timestamp': '2026-11-01T12:00:00.000Z',
+            },
+            {'status': 'order_placed', 'timestamp': '2026-11-01T12:00:00.000Z'},
+          ],
+        },
+      );
+      final tracking = await RemoteShopRepository(api).getOrderTracking('o1');
+
+      expect(tracking!.events.map((e) => e.status), [
+        'order_placed',
+        // Same instant, so the tie-break keeps placing before confirmation.
+        'payment_confirmed',
+        'picked_up',
+        'out_for_delivery',
+        'delivered',
+      ]);
+    },
+  );
+
+  test('shop delivery quote parses charge, weight note and estimate', () async {
+    final (api, adapter) = await _client(
+      (_) => {
+        'subtotal': 153.98,
+        'discount': 15.40,
+        'productsTotal': 153.98,
+        'deliveryFee': 25,
+        'total': 163.58,
+        'locationCode': 'main_accra',
+        'totalWeightKg': 1.2,
+        'weightEstimated': true,
+        'estimatedWeightItems': ['Long Mountain Ruby Cabernet 75cl'],
+        'fulfillment': {
+          'estimatedDurationMinutes': 45,
+          'estimatedDistanceKm': 8.6,
+        },
+      },
+    );
+    final quote = await RemoteShopRepository(api).getDeliveryQuote(
+      const ShippingAddress(
+        fullName: 'Kofi Mensah',
+        phone: '0241120481',
+        addressLine1: '12 Osu Avenue',
+        city: 'Accra',
+        region: 'Greater Accra',
+        country: 'Ghana',
+        latitude: 5.555,
+        longitude: -0.205,
+      ),
+    );
+
+    expect(adapter.requests.single.path, '/api/v1/shop/delivery/quote');
+    expect(quote.deliveryFee, 25);
+    expect(quote.total, 163.58);
+    expect(quote.weightEstimated, isTrue);
+    expect(quote.estimatedWeightItems, ['Long Mountain Ruby Cabernet 75cl']);
+    expect(quote.estimatedDurationMinutes, 45);
+    expect(quote.estimatedDistanceKm, 8.6);
+
+    final sent = adapter.requests.single.data as Map<String, dynamic>;
+    final address = sent['shippingAddress'] as Map<String, dynamic>;
+    expect(address['latitude'], 5.555);
+    expect(address['longitude'], -0.205);
+  });
+
+  test('delivery timeline labels and driver fix staleness', () {
+    // Placing and confirmation share a timestamp, so they must not share a
+    // label — otherwise the timeline repeats itself.
+    expect(trackingStatusLabel('order_placed'), 'Order Confirmed');
+    expect(trackingStatusLabel('payment_confirmed'), 'Payment Confirmed');
+    expect(trackingStatusLabel('driver_assigned'), 'Driver Assigned');
+    expect(trackingStatusLabel('packed'), 'Order Packed');
+    expect(trackingStatusLabel('picked_up'), 'Picked Up by Courier');
+    expect(trackingStatusLabel('out_for_delivery'), 'Out for Delivery');
+    expect(trackingStatusLabel('delivery_exception'), 'Delivery Attempt Issue');
+    expect(trackingStatusLabel('branch_changed'), contains('another store'));
+
+    const event = TrackingTimelineEvent(status: 'packed');
+    expect(event.title, 'Order Packed');
+    expect(event.detail, isNull);
+    expect(event.proofOfDelivery, isNull);
+
+    final fresh = DriverLocation(
+      latitude: 5.6037,
+      longitude: -0.187,
+      recordedAt: DateTime.now().subtract(const Duration(seconds: 20)),
+    );
+    expect(fresh.isStale(), isFalse);
+    expect(fresh.freshnessLabel(), startsWith('Live'));
+
+    final stale = DriverLocation(
+      latitude: 5.6037,
+      longitude: -0.187,
+      recordedAt: DateTime.now().subtract(const Duration(minutes: 6)),
+    );
+    expect(stale.isStale(), isTrue);
+    expect(stale.freshnessLabel(), startsWith('Last updated'));
   });
 
   test('shop order number lookup hits the public route', () async {
@@ -1259,30 +1459,33 @@ void main() {
     expect(api.tokenStore.profileJson?['email'], 'ama@example.com');
   });
 
-  test('password reset sends email or phoneNumber by identifier shape', () async {
-    final (api, adapter) = await _client((_) => {});
-    final repo = RemoteAuthRepository(api, api.tokenStore);
+  test(
+    'password reset sends email or phoneNumber by identifier shape',
+    () async {
+      final (api, adapter) = await _client((_) => {});
+      final repo = RemoteAuthRepository(api, api.tokenStore);
 
-    await repo.requestPasswordReset('ama@example.com');
-    await repo.requestPasswordReset('0244588584');
-    await repo.requestPasswordReset('+233244588584');
+      await repo.requestPasswordReset('ama@example.com');
+      await repo.requestPasswordReset('0244588584');
+      await repo.requestPasswordReset('+233244588584');
 
-    expect(adapter.requests, hasLength(3));
-    for (final request in adapter.requests) {
-      expect(request.method, 'POST');
-      expect(request.path, '/api/v1/users/reset-password');
-    }
-    expect(adapter.requests[0].data, {'email': 'ama@example.com'});
-    expect(adapter.requests[1].data, {'phoneNumber': '0244588584'});
-    expect(adapter.requests[2].data, {'phoneNumber': '+233244588584'});
-  });
+      expect(adapter.requests, hasLength(3));
+      for (final request in adapter.requests) {
+        expect(request.method, 'POST');
+        expect(request.path, '/api/v1/users/reset-password');
+      }
+      expect(adapter.requests[0].data, {'email': 'ama@example.com'});
+      expect(adapter.requests[1].data, {'phoneNumber': '0244588584'});
+      expect(adapter.requests[2].data, {'phoneNumber': '+233244588584'});
+    },
+  );
 
   test('confirm reset posts token and new password', () async {
     final (api, adapter) = await _client((_) => {});
-    await RemoteAuthRepository(api, api.tokenStore).confirmPasswordReset(
-      token: 'tok-123',
-      newPassword: 'newSecret1',
-    );
+    await RemoteAuthRepository(
+      api,
+      api.tokenStore,
+    ).confirmPasswordReset(token: 'tok-123', newPassword: 'newSecret1');
 
     final request = adapter.requests.single;
     expect(request.method, 'POST');
@@ -1884,18 +2087,9 @@ void main() {
     // strings for identity fields; those poisoned every downstream call
     // that requires a real user id (internet/buydata 500s on them).
     test('profile parsing treats literal undefined/null ids as missing', () {
-      expect(
-        UserProfile.fromJson({'id': 'undefined'}).id,
-        '',
-      );
-      expect(
-        UserProfile.fromJson({'_id': 'null'}).id,
-        '',
-      );
-      expect(
-        UserProfile.fromJson({'userId': '694abae'}).id,
-        '694abae',
-      );
+      expect(UserProfile.fromJson({'id': 'undefined'}).id, '');
+      expect(UserProfile.fromJson({'_id': 'null'}).id, '');
+      expect(UserProfile.fromJson({'userId': '694abae'}).id, '694abae');
     });
 
     test(
@@ -1981,33 +2175,39 @@ void main() {
       },
     );
 
-    test('userName falls back to the account phone when names are empty', () async {
-      final (api, adapter) = await _client(
-        (_) => {'success': true, 'transactionId': 'AIR-1'},
-      );
+    test(
+      'userName falls back to the account phone when names are empty',
+      () async {
+        final (api, adapter) = await _client(
+          (_) => {'success': true, 'transactionId': 'AIR-1'},
+        );
 
-      await RemoteServicesRepository(
-        api,
-        userName: '',
-        userPhone: '0593998216',
-      ).buyLocalAirtime(
-        recipientNumber: '0241234567',
-        amount: 5,
-        networkId: '4',
-        saveToLidaValue: false,
-        clientReference: 'LDP-test-ref-12',
-      );
+        await RemoteServicesRepository(
+          api,
+          userName: '',
+          userPhone: '0593998216',
+        ).buyLocalAirtime(
+          recipientNumber: '0241234567',
+          amount: 5,
+          networkId: '4',
+          saveToLidaValue: false,
+          clientReference: 'LDP-test-ref-12',
+        );
 
-      final body = adapter.requests.last.data as Map;
-      expect(body['userName'], '0593998216');
-    });
+        final body = adapter.requests.last.data as Map;
+        expect(body['userName'], '0593998216');
+      },
+    );
 
     test(
       'otp verify skips undefined JWT sub and recovers userId claim',
       () async {
         final payload = base64UrlEncode(
           utf8.encode(
-            jsonEncode({'sub': 'undefined', 'userId': '694abae5d474016f3985cdaf'}),
+            jsonEncode({
+              'sub': 'undefined',
+              'userId': '694abae5d474016f3985cdaf',
+            }),
           ),
         ).replaceAll('=', '');
         final token = 'e30.$payload.sig';
@@ -2052,7 +2252,10 @@ void main() {
         );
         await store.saveBiometricSession();
 
-        final restored = await RemoteAuthRepository(api, store).restoreSession();
+        final restored = await RemoteAuthRepository(
+          api,
+          store,
+        ).restoreSession();
 
         expect(restored, isNull);
         expect(store.hasSession, isFalse);
@@ -2106,80 +2309,72 @@ void main() {
       },
     );
 
-    test(
-      'history pagination returns a has-more sentinel row',
-      () async {
-        final (api, _) = await _client(
-          (options) {
-            if (options.path.contains('/transactions/user/')) {
-              final limit =
-                  (options.queryParameters['limit'] as num?)?.toInt() ?? 50;
-              return {
-                'transactions': [
-                  for (var i = 0; i < 12 && i < limit; i++)
-                    {
-                      'transId': 'TXN-$i',
-                      'initiatedAt': '2026-10-${(i % 9) + 10}T10:00:00.000Z',
-                      'monetary': {'amount': 5 + i},
-                      'transType': 'AIRTIME',
-                      'status': 'SUCCESS',
-                    },
-                ],
-              };
-            }
-            if (options.path == '/api/v1/users/account') return {};
-            if (options.path == '/api/v1/lida-value/history') {
-              return <Object>[];
-            }
-            if (options.path == '/api/v1/lidapoints/history') {
-              return <Object>[];
-            }
-            if (options.path == '/api/v1/shop/orders') return <Object>[];
-            return {};
-          },
-        );
-        final repo = RemoteHistoryRepository(api, 'user-1');
+    test('history pagination returns a has-more sentinel row', () async {
+      final (api, _) = await _client((options) {
+        if (options.path.contains('/transactions/user/')) {
+          final limit =
+              (options.queryParameters['limit'] as num?)?.toInt() ?? 50;
+          return {
+            'transactions': [
+              for (var i = 0; i < 12 && i < limit; i++)
+                {
+                  'transId': 'TXN-$i',
+                  'initiatedAt': '2026-10-${(i % 9) + 10}T10:00:00.000Z',
+                  'monetary': {'amount': 5 + i},
+                  'transType': 'AIRTIME',
+                  'status': 'SUCCESS',
+                },
+            ],
+          };
+        }
+        if (options.path == '/api/v1/users/account') return {};
+        if (options.path == '/api/v1/lida-value/history') {
+          return <Object>[];
+        }
+        if (options.path == '/api/v1/lidapoints/history') {
+          return <Object>[];
+        }
+        if (options.path == '/api/v1/shop/orders') return <Object>[];
+        return {};
+      });
+      final repo = RemoteHistoryRepository(api, 'user-1');
 
-        final page1 = await repo.getTransactions(page: 1, pageSize: 10);
-        expect(page1, hasLength(11));
+      final page1 = await repo.getTransactions(page: 1, pageSize: 10);
+      expect(page1, hasLength(11));
 
-        final page2 = await repo.getTransactions(page: 2, pageSize: 10);
-        expect(page2, hasLength(2));
-      },
-    );
+      final page2 = await repo.getTransactions(page: 2, pageSize: 10);
+      expect(page2, hasLength(2));
+    });
 
     test(
       'invite overview parses stats, bare points and skips generate',
       () async {
         var generateCalls = 0;
-        final (api, _) = await _client(
-          (options) {
-            if (options.path == '/api/v1/users/invitation-link/stats') {
-              return {
-                'totalUsageCount': 3,
-                'totalPointsEarned': 60,
-                'invitationLinks': [
-                  {
-                    'link': 'https://lidapay.app/invite/x/abc123',
-                    'createdAt': '2026-10-01T10:00:00.000Z',
-                    'usageCount': 3,
-                    'pointsEarned': 60,
-                  },
-                ],
-              };
-            }
-            if (options.path == '/api/v1/users/points') return 160;
-            if (options.path == '/api/v1/users/invitation-link/generate') {
-              generateCalls++;
-              return {'invitationLink': 'https://lidapay.app/invite/y/new'};
-            }
-            return {};
-          },
-        );
+        final (api, _) = await _client((options) {
+          if (options.path == '/api/v1/users/invitation-link/stats') {
+            return {
+              'totalUsageCount': 3,
+              'totalPointsEarned': 60,
+              'invitationLinks': [
+                {
+                  'link': 'https://lidapay.app/invite/x/abc123',
+                  'createdAt': '2026-10-01T10:00:00.000Z',
+                  'usageCount': 3,
+                  'pointsEarned': 60,
+                },
+              ],
+            };
+          }
+          if (options.path == '/api/v1/users/points') return 160;
+          if (options.path == '/api/v1/users/invitation-link/generate') {
+            generateCalls++;
+            return {'invitationLink': 'https://lidapay.app/invite/y/new'};
+          }
+          return {};
+        });
 
-        final overview = await RemoteServicesRepository(
-          api,
-        ).getInviteOverview();
+        final overview = await RemoteServicesRepository(api)
+            .getInviteOverview();
         expect(overview.link, 'https://lidapay.app/invite/x/abc123');
         expect(overview.totalUsageCount, 3);
         expect(overview.totalPointsEarned, 60);
@@ -2190,42 +2385,33 @@ void main() {
       },
     );
 
-    test(
-      'invite overview generates a link when stats is empty',
-      () async {
-        final (api, _) = await _client(
-          (options) {
-            if (options.path == '/api/v1/users/invitation-link/stats') {
-              return {'totalUsageCount': 0, 'invitationLinks': <Object>[]};
-            }
-            if (options.path == '/api/v1/users/points') return {'points': 42};
-            if (options.path == '/api/v1/users/invitation-link/generate') {
-              return {'invitationLink': 'https://lidapay.app/invite/z/fresh'};
-            }
-            return {};
-          },
-        );
+    test('invite overview generates a link when stats is empty', () async {
+      final (api, _) = await _client((options) {
+        if (options.path == '/api/v1/users/invitation-link/stats') {
+          return {'totalUsageCount': 0, 'invitationLinks': <Object>[]};
+        }
+        if (options.path == '/api/v1/users/points') return {'points': 42};
+        if (options.path == '/api/v1/users/invitation-link/generate') {
+          return {'invitationLink': 'https://lidapay.app/invite/z/fresh'};
+        }
+        return {};
+      });
 
-        final overview = await RemoteServicesRepository(
-          api,
-        ).getInviteOverview();
-        expect(overview.link, 'https://lidapay.app/invite/z/fresh');
-        expect(overview.userPoints, 42);
-        expect(overview.links, isEmpty);
-      },
-    );
+      final overview = await RemoteServicesRepository(api).getInviteOverview();
+      expect(overview.link, 'https://lidapay.app/invite/z/fresh');
+      expect(overview.userPoints, 42);
+      expect(overview.links, isEmpty);
+    });
 
     test(
       'Lida Value and Lida Points wallets fall back cleanly on 500 errors',
       () async {
         final (valueApi, _) = await _client(
           (_) => {'message': 'Internal server error'},
-          status: (options) =>
-              options.path.contains('balance') ? 500 : 200,
+          status: (options) => options.path.contains('balance') ? 500 : 200,
         );
-        final lvWallet = await RemoteServicesRepository(
-          valueApi,
-        ).getLidaValueWallet();
+        final lvWallet = await RemoteServicesRepository(valueApi)
+            .getLidaValueWallet();
         expect(lvWallet.balance, 0);
         expect(lvWallet.pending, 0);
 
@@ -2238,9 +2424,8 @@ void main() {
           status: (options) =>
               options.path == '/api/v1/lidapoints/balance' ? 500 : 200,
         );
-        final lpWallet = await RemoteServicesRepository(
-          pointsApi,
-        ).getLidaPointsWallet();
+        final lpWallet = await RemoteServicesRepository(pointsApi)
+            .getLidaPointsWallet();
         expect(lpWallet.balance, 42);
       },
     );

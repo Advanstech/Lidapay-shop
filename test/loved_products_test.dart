@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/features/dashboard/widgets/flash_deals_carousel.dart';
 import 'package:lidapay_app/features/shop/providers.dart';
@@ -154,6 +154,34 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // Drain the sheet's best-effort hydrate call so no timer outlives the test.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('pulling the product drawer down dismisses it', (tester) async {
+    await _login(tester);
+
+    await tester.scrollUntilVisible(
+      find.text('Flash deals'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.byType(FlashDealsCarousel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FlashDealsCarousel));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+
+    expect(find.byType(ProductDetailSheet), findsOneWidget);
+
+    // The body is a scroll view, so the drawer only feels dismissable if the
+    // pull is handed to the sheet: drag from the middle of the content, the
+    // way a user would.
+    await tester.drag(find.byType(ProductDetailSheet), const Offset(0, 480));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProductDetailSheet), findsNothing);
 
     // Drain the sheet's best-effort hydrate call so no timer outlives the test.
     await tester.pump(const Duration(seconds: 1));

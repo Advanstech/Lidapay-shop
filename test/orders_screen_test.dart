@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/core/theme/app_theme.dart';
@@ -13,9 +13,7 @@ void main() {
     String? initialOrderId,
   }) {
     return ProviderScope(
-      overrides: [
-        shopRepositoryProvider.overrideWithValue(repository),
-      ],
+      overrides: [shopRepositoryProvider.overrideWithValue(repository)],
       child: MaterialApp(
         theme: AppTheme.light(),
         home: OrdersScreen(initialOrderId: initialOrderId),
@@ -53,6 +51,44 @@ void main() {
     expect(find.text('Package arrived at destination hub'), findsOneWidget);
   });
 
+  testWidgets('Tracking sheet shows the rider card and proof of delivery', (
+    tester,
+  ) async {
+    final repo = MockShopRepository();
+    await tester.pumpWidget(buildTestableScreen(repository: repo));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Track order').first);
+    await tester.pumpAndSettle();
+
+    // `courierDriver` arrives with `driver_assigned` and stays masked.
+    expect(find.text('YOUR RIDER'), findsOneWidget);
+    expect(find.textContaining('King Nabla'), findsOneWidget);
+    // The delivered row carries the handover confirmation.
+    expect(find.textContaining('Delivered to Ama Mensah'), findsOneWidget);
+  });
+
+  testWidgets('pulling the tracking drawer down dismisses it', (tester) async {
+    final repo = MockShopRepository();
+    await tester.pumpWidget(buildTestableScreen(repository: repo));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Track order').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Delivery Tracking'), findsOneWidget);
+
+    // The timeline is a scroll view — the pull has to reach the sheet itself.
+    await tester.drag(find.text('Delivery Tracking'), const Offset(0, 480));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delivery Tracking'), findsNothing);
+
+    // Drain the tracking poll's in-flight interval so no timer outlives the
+    // test once the sheet (and its provider) is gone.
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('Orders can be cancelled with confirmation dialog', (
     tester,
   ) async {
@@ -85,18 +121,19 @@ void main() {
     expect(find.text('Explore Shop'), findsOneWidget);
   });
 
-  testWidgets('initialOrderId automatically opens matching order detail sheet', (
-    tester,
-  ) async {
-    final repo = MockShopRepository();
-    await tester.pumpWidget(
-      buildTestableScreen(repository: repo, initialOrderId: 'ord_demo_1'),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'initialOrderId automatically opens matching order detail sheet',
+    (tester) async {
+      final repo = MockShopRepository();
+      await tester.pumpWidget(
+        buildTestableScreen(repository: repo, initialOrderId: 'ord_demo_1'),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Delivery Tracking'), findsOneWidget);
-    expect(find.textContaining('GHP-TRACK'), findsOneWidget);
-  });
+      expect(find.text('Delivery Tracking'), findsOneWidget);
+      expect(find.textContaining('GHP-TRACK'), findsOneWidget);
+    },
+  );
 }
 
 class _EmptyMockShopRepository extends MockShopRepository {

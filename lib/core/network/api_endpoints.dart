@@ -118,6 +118,8 @@ class ApiEndpoints {
   static const String shopCartRemove = '/api/v1/shop/cart/remove';
   static const String shopCartClear = '/api/v1/shop/cart/clear';
   static const String shopCheckout = '/api/v1/shop/checkout';
+  static const String shopDeliveryRateCard = '/api/v1/shop/delivery/rate-card';
+  static const String shopDeliveryQuote = '/api/v1/shop/delivery/quote';
   static const String shopOrders = '/api/v1/shop/orders';
   static String shopOrderById(String id) => '/api/v1/shop/orders/$id';
 

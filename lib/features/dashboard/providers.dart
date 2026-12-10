@@ -44,11 +44,17 @@ class TrackedPendingTopup {
     required this.topupOrderId,
     required this.recipient,
     required this.serviceLabel,
+    this.expiresAt,
   });
 
   final String topupOrderId;
   final String recipient;
   final String serviceLabel;
+
+  /// When the recipient's window closes, as reported by the receipt that
+  /// started the wait. `/status` normally repeats it inside `decision`, but
+  /// the dashboard countdown must not go quiet if it ever does not.
+  final DateTime? expiresAt;
 }
 
 /// Top-ups registered explicitly when the sender enters the waiting countdown
@@ -68,17 +74,22 @@ void registerTrackedPendingTopup(
   required String topupOrderId,
   required String recipient,
   required String serviceLabel,
+  DateTime? expiresAt,
 }) {
   final id = topupOrderId.trim();
   if (id.isEmpty) return;
   ref.read(trackedPendingTopupsProvider.notifier).update((current) {
-    if (current.containsKey(id)) return current;
+    final existing = current[id];
+    if (existing != null && (existing.expiresAt != null || expiresAt == null)) {
+      return current;
+    }
     return {
       ...current,
       id: TrackedPendingTopup(
         topupOrderId: id,
         recipient: recipient,
         serviceLabel: serviceLabel,
+        expiresAt: expiresAt ?? existing?.expiresAt,
       ),
     };
   });
@@ -187,12 +198,15 @@ final pendingRecipientTopupsProvider =
               if (e.statusCode == 404) {
                 ids.remove(id);
                 live.remove(id);
-                ref.read(deadTopupRefsProvider.notifier).update(
-                  (d) => {...d, id},
-                );
-                ref.read(trackedPendingTopupsProvider.notifier).update(
-                  (m) => Map<String, TrackedPendingTopup>.from(m)..remove(id),
-                );
+                ref
+                    .read(deadTopupRefsProvider.notifier)
+                    .update((d) => {...d, id});
+                ref
+                    .read(trackedPendingTopupsProvider.notifier)
+                    .update(
+                      (m) =>
+                          Map<String, TrackedPendingTopup>.from(m)..remove(id),
+                    );
               }
               return null;
             } catch (_) {
@@ -211,8 +225,7 @@ final pendingRecipientTopupsProvider =
                     state: entry.value.state,
                     transactionRef: entry.value.transactionRef,
                     finalDisposition: entry.value.finalDisposition,
-                    serviceType:
-                        entry.value.serviceType ?? meta.serviceLabel,
+                    serviceType: entry.value.serviceType ?? meta.serviceLabel,
                     amount: entry.value.amount,
                     recipientPhone: meta.recipient,
                     resolvedAt: entry.value.resolvedAt,
@@ -223,10 +236,13 @@ final pendingRecipientTopupsProvider =
             ids.remove(entry.key);
             live.remove(entry.key);
             settled = true;
-            ref.read(trackedPendingTopupsProvider.notifier).update(
-              (m) => Map<String, TrackedPendingTopup>.from(m)
-                ..remove(entry.key),
-            );
+            ref
+                .read(trackedPendingTopupsProvider.notifier)
+                .update(
+                  (m) =>
+                      Map<String, TrackedPendingTopup>.from(m)
+                        ..remove(entry.key),
+                );
             ref.read(recentlySettledTopupProvider.notifier).state = enriched;
           } else {
             live[entry.key] = entry.value;
@@ -241,9 +257,7 @@ final pendingRecipientTopupsProvider =
           await Future<void>.delayed(backoff);
           backoff = anyAnswered
               ? const Duration(seconds: 4)
-              : Duration(
-                  seconds: (backoff.inSeconds * 2).clamp(4, 60),
-                );
+              : Duration(seconds: (backoff.inSeconds * 2).clamp(4, 60));
         }
       }
     });

@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/skeleton.dart';
 import 'country_flag_badge.dart';
 
 /// Step bar shared by the Airtime and Internet Data wizards.
@@ -477,6 +478,109 @@ class NetworkSummaryRow extends StatelessWidget {
               ),
               child: const Text('Change'),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Trailing state for the country step's list.
+///
+/// Static destinations render immediately, but `GET reloadly/country-list`
+/// merges its entries in later and that payload carries no dial codes. Until
+/// it lands, a search for a destination that only exists there (e.g. Togo)
+/// matches nothing — which reads as a dead end. Say what is still in flight
+/// instead, and once the catalogue is in, explain a query that matched
+/// nothing and offer to clear it.
+class CountryCatalogueStatus extends StatelessWidget {
+  const CountryCatalogueStatus({
+    super.key,
+    required this.loading,
+    required this.query,
+    required this.hasResults,
+    required this.onClearQuery,
+  });
+
+  /// The live catalogue is still in flight.
+  final bool loading;
+
+  /// The text typed into the country search box.
+  final String query;
+
+  /// Results are already on screen — only the trailing note is needed.
+  final bool hasResults;
+
+  final VoidCallback onClearQuery;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+
+    if (loading) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!hasResults) ...[
+            const AppSkeleton(height: 72, borderRadius: 16),
+            const SizedBox(height: 12),
+            const AppSkeleton(height: 72, borderRadius: 16),
+            const SizedBox(height: 12),
+          ],
+          Row(
+            children: [
+              Icon(
+                Icons.travel_explore_rounded,
+                size: 15,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('Loading the full destination list…', style: muted),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'No destination matches "$trimmed"',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Try the country name, its ISO code or a dial code.',
+            style: muted,
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: onClearQuery,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+              ),
+              child: const Text('Clear search'),
+            ),
+          ),
         ],
       ),
     );

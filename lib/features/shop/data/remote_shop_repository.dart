@@ -104,6 +104,66 @@ class RemoteShopRepository implements ShopRepository {
       _cart(await _api.deleteRaw(ApiEndpoints.shopCartClear));
 
   @override
+  Future<DeliveryQuote> getDeliveryQuote(
+    ShippingAddress shippingAddress,
+  ) async {
+    final pool = payloadPool(
+      asMap(
+        await _api.postRaw(
+          ApiEndpoints.shopDeliveryQuote,
+          body: {'shippingAddress': shippingAddress.toJson()},
+        ),
+      ),
+    );
+    return _quote(pool);
+  }
+
+  /// Quote payload: the cart totals and `deliveryCharge` fields, plus a
+  /// deliberately non-sensitive `fulfillment` summary (no branch identity).
+  DeliveryQuote _quote(Map<String, dynamic> pool) {
+    final charge = pool['deliveryCharge'] is Map
+        ? asMap(pool['deliveryCharge'])
+        : const <String, dynamic>{};
+    final fulfillment = pool['fulfillment'] is Map
+        ? asMap(pool['fulfillment'])
+        : const <String, dynamic>{};
+    final subtotal =
+        numberField(pool, const ['subtotal', 'productsTotal']) ?? 0;
+    final discount = numberField(pool, const ['discount']) ?? 0;
+    final deliveryFee =
+        numberField(pool, const ['deliveryFee', 'deliveryCharge']) ??
+        numberField(charge, const ['deliveryFee']);
+    final fee = deliveryFee ?? 0;
+    return DeliveryQuote(
+      subtotal: subtotal,
+      discount: discount,
+      deliveryFee: fee,
+      total: numberField(pool, const ['total']) ?? subtotal - discount + fee,
+      productsTotal: numberField(pool, const ['productsTotal']),
+      locationCode:
+          stringField(pool, const ['locationCode']) ??
+          stringField(charge, const ['locationCode']),
+      totalWeightKg:
+          numberField(pool, const ['totalWeightKg']) ??
+          numberField(charge, const ['totalWeightKg']),
+      weightEstimated: boolField(pool, const ['weightEstimated']),
+      estimatedWeightItems: _weightItemsOf(pool['estimatedWeightItems']),
+      estimatedDurationMinutes:
+          numberField(fulfillment, const [
+            'estimatedDurationMinutes',
+            'durationMinutes',
+          ])?.round() ??
+          numberField(pool, const ['estimatedDurationMinutes'])?.round(),
+      estimatedDistanceKm:
+          numberField(fulfillment, const [
+            'estimatedDistanceKm',
+            'distanceKm',
+          ]) ??
+          numberField(pool, const ['estimatedDistanceKm']),
+    );
+  }
+
+  @override
   Future<ShopOrder> checkout({
     required ShippingAddress shippingAddress,
     String paymentMethod = 'momo',
@@ -186,10 +246,7 @@ class RemoteShopRepository implements ShopRepository {
 
       return ShopOrderTracking(
         orderId: id,
-        orderNumber: stringField(pool, const [
-          'orderNumber',
-          'reference',
-        ]),
+        orderNumber: stringField(pool, const ['orderNumber', 'reference']),
         status:
             stringField(pool, const ['status', 'deliveryStatus']) ?? 'pending',
         carrier: stringField(pool, const ['carrier', 'courier', 'provider']),
@@ -205,6 +262,7 @@ class RemoteShopRepository implements ShopRepository {
         ]),
         deliveredAt: dateField(pool, const ['deliveredAt', 'delivered']),
         shippingAddress: _addressOf(pool['shippingAddress']),
+        courierDriver: _courierDriverOf(pool['courierDriver']),
         lastDriverLocation: _driverLocationOf(pool['lastDriverLocation']),
         events: events,
       );
@@ -383,11 +441,7 @@ class RemoteShopRepository implements ShopRepository {
         'trackingNumber',
         'trackingCode',
       ]),
-      subtotal: numberField(pool, const [
-        'subtotal',
-        'subTotal',
-        'itemsTotal',
-      ]),
+      subtotal: numberField(pool, const ['subtotal', 'subTotal', 'itemsTotal']),
       discount: numberField(pool, const [
         'discount',
         'discountTotal',
@@ -632,11 +686,7 @@ class RemoteShopRepository implements ShopRepository {
         'totalItems',
         'totalQuantity',
       ])?.round(),
-      subtotal: numberField(pool, const [
-        'subtotal',
-        'subTotal',
-        'itemsTotal',
-      ]),
+      subtotal: numberField(pool, const ['subtotal', 'subTotal', 'itemsTotal']),
       discount: numberField(pool, const [
         'discount',
         'discountTotal',
@@ -647,8 +697,11 @@ class RemoteShopRepository implements ShopRepository {
   }
 
   /// `deliveryUpdates[]` (orders + tracking) and the older events shapes all
-  /// map onto the same timeline row. The server appends updates
-  /// chronologically, so the list is flipped newest-first for the timeline.
+  /// map onto the same timeline row. The server appends updates in arrival
+  /// order, but a partner's clock can be off, so the list is sorted oldest
+  /// first — the timeline reads the way the parcel moved. Events sharing an
+  /// instant (`order_placed` and `payment_confirmed` are written together) fall
+  /// back to the lifecycle order so the pair never looks reversed.
   List<TrackingTimelineEvent> _timelineEvents(Object? raw) {
     final events = rowsOf(raw).map((e) {
       final ep = payloadPool(e);
@@ -663,17 +716,104 @@ class RemoteShopRepository implements ShopRepository {
           'time',
           'date',
         ]),
+        recipientName: stringField(ep, const [
+          'recipientName',
+          'receiverName',
+          'deliveredTo',
+        ]),
+        handoverMethod: stringField(ep, const ['handoverMethod', 'handover']),
       );
     }).toList();
     events.sort((a, b) {
       final at = a.timestamp;
       final bt = b.timestamp;
-      if (at == null && bt == null) return 0;
+      if (at == null && bt == null)
+        return _lifecycleRank(a) - _lifecycleRank(b);
       if (at == null) return 1;
       if (bt == null) return -1;
-      return bt.compareTo(at);
+      final byTime = at.compareTo(bt);
+      if (byTime != 0) return byTime;
+      return _lifecycleRank(a) - _lifecycleRank(b);
     });
-    return events;
+    // Couriers legitimately resend a milestone (a new rider re-posts
+    // `driver_assigned`), so an identical row right after itself is noise, not
+    // a second step.
+    final deduped = <TrackingTimelineEvent>[];
+    for (final event in events) {
+      final previous = deduped.isEmpty ? null : deduped.last;
+      if (previous != null &&
+          previous.status == event.status &&
+          previous.message == event.message &&
+          previous.location == event.location) {
+        continue;
+      }
+      deduped.add(event);
+    }
+    return deduped;
+  }
+
+  /// Parcel progression used to break a timestamp tie, so two milestones
+  /// stamped with the same instant still read in the order they make sense.
+  /// Unknown statuses sort after the known ones and keep their arrival order.
+  int _lifecycleRank(TrackingTimelineEvent event) {
+    const ranks = {
+      'order_placed': 0,
+      'placed': 0,
+      'payment_confirmed': 1,
+      'paid': 1,
+      'courier_accepted': 2,
+      'driver_assigned': 3,
+      'packed': 4,
+      'processing': 4,
+      'picked_up': 5,
+      'out_for_delivery': 6,
+      'delivered': 7,
+      'delivery_exception': 8,
+      'failed_delivery': 8,
+    };
+    return ranks[event.status.toLowerCase()] ?? 9;
+  }
+
+  /// `estimatedWeightItems` is published either as names or as line objects
+  /// depending on the fulfilment response, so both shapes are flattened.
+  List<String> _weightItemsOf(Object? raw) {
+    if (raw is! List) return const [];
+    return raw
+        .map((item) {
+          if (item is String) return item.trim();
+          if (item is Map) {
+            return stringField(
+                  payloadPool(Map<String, dynamic>.from(item)),
+                  const ['name', 'productName', 'sku', 'title'],
+                ) ??
+                '';
+          }
+          return '';
+        })
+        .where((name) => name.isNotEmpty)
+        .toList();
+  }
+
+  CourierDriver? _courierDriverOf(Object? raw) {
+    if (raw is! Map) return null;
+    final p = payloadPool(asMap(raw));
+    final name = stringField(p, const ['name', 'fullName', 'driverName']);
+    if (name == null) return null;
+    final vehicle = p['vehicle'] is Map
+        ? payloadPool(asMap(p['vehicle']))
+        : const <String, dynamic>{};
+    return CourierDriver(
+      name: name,
+      phoneMasked: stringField(p, const [
+        'phoneMasked',
+        'maskedPhone',
+        'phone',
+      ]),
+      vehicleType: stringField(vehicle, const ['type', 'vehicleType']),
+      vehicleMake: stringField(vehicle, const ['make', 'brand']),
+      vehicleModel: stringField(vehicle, const ['model']),
+      vehicleColor: stringField(vehicle, const ['color', 'colour']),
+    );
   }
 
   DriverLocation? _driverLocationOf(Object? raw) {

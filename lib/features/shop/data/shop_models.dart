@@ -197,43 +197,39 @@ class ShippingAddress extends Equatable {
     if (postalCode.isNotEmpty) 'postalCode': postalCode,
     if (deliveryInstructions.isNotEmpty)
       'deliveryInstructions': deliveryInstructions,
-    if (hasDeliveryPin) ...{
-      'latitude': latitude,
-      'longitude': longitude,
-    },
+    if (hasDeliveryPin) ...{'latitude': latitude, 'longitude': longitude},
   };
 
   /// The `shippingAddress` object persisted on an order/tracking payload.
-  factory ShippingAddress.fromJson(Map<String, dynamic> json) =>
-      ShippingAddress(
-        fullName: stringField(json, const ['fullName', 'name']) ?? '',
-        phone: stringField(json, const ['phone', 'phoneNumber', 'mobile']) ?? '',
-        addressLine1:
-            stringField(json, const [
-              'addressLine1',
-              'address',
-              'street',
-              'line1',
-            ]) ??
-            '',
-        addressLine2:
-            stringField(json, const ['addressLine2', 'line2']) ?? '',
-        city: stringField(json, const ['city', 'town']) ?? '',
-        region: stringField(json, const ['region', 'state']) ?? '',
-        country: stringField(json, const ['country']) ?? '',
-        email: stringField(json, const ['email']) ?? '',
-        postalCode:
-            stringField(json, const ['postalCode', 'postal', 'zip']) ?? '',
-        deliveryInstructions:
-            stringField(json, const [
-              'deliveryInstructions',
-              'instructions',
-              'notes',
-            ]) ??
-            '',
-        latitude: numberField(json, const ['latitude', 'lat']),
-        longitude: numberField(json, const ['longitude', 'lng', 'lon']),
-      );
+  factory ShippingAddress.fromJson(
+    Map<String, dynamic> json,
+  ) => ShippingAddress(
+    fullName: stringField(json, const ['fullName', 'name']) ?? '',
+    phone: stringField(json, const ['phone', 'phoneNumber', 'mobile']) ?? '',
+    addressLine1:
+        stringField(json, const [
+          'addressLine1',
+          'address',
+          'street',
+          'line1',
+        ]) ??
+        '',
+    addressLine2: stringField(json, const ['addressLine2', 'line2']) ?? '',
+    city: stringField(json, const ['city', 'town']) ?? '',
+    region: stringField(json, const ['region', 'state']) ?? '',
+    country: stringField(json, const ['country']) ?? '',
+    email: stringField(json, const ['email']) ?? '',
+    postalCode: stringField(json, const ['postalCode', 'postal', 'zip']) ?? '',
+    deliveryInstructions:
+        stringField(json, const [
+          'deliveryInstructions',
+          'instructions',
+          'notes',
+        ]) ??
+        '',
+    latitude: numberField(json, const ['latitude', 'lat']),
+    longitude: numberField(json, const ['longitude', 'lng', 'lon']),
+  );
 
   /// Single-line form for order summaries and tracking cards.
   String get summary => [
@@ -362,12 +358,18 @@ class ShopOrder extends Equatable {
   ];
 }
 
+/// One row of `deliveryUpdates[]`. The courier contract makes `message` and
+/// `location` optional — real partner events frequently carry neither — so
+/// [title] always resolves to a customer-facing label and never leaves a
+/// blank row in the timeline.
 class TrackingTimelineEvent extends Equatable {
   const TrackingTimelineEvent({
     required this.status,
-    required this.message,
+    this.message = '',
     this.location,
     this.timestamp,
+    this.recipientName,
+    this.handoverMethod,
   });
 
   final String status;
@@ -375,8 +377,158 @@ class TrackingTimelineEvent extends Equatable {
   final String? location;
   final DateTime? timestamp;
 
+  /// Proof-of-delivery fields the courier attaches to the final `delivered`
+  /// entry (e.g. "Ama Mensah" / "household_member").
+  final String? recipientName;
+  final String? handoverMethod;
+
+  /// Label rendered in place of the partner's (often absent) message.
+  String get title => trackingStatusLabel(status);
+
+  /// Partner message, kept only when it says more than the label does.
+  String? get detail {
+    final text = message.trim();
+    if (text.isEmpty || text == title) return null;
+    return text;
+  }
+
+  /// Proof-of-delivery line for the completed order, when the courier
+  /// reported who received it and how.
+  String? get proofOfDelivery {
+    if (status.toLowerCase() != 'delivered') return null;
+    final name = recipientName?.trim();
+    final handover = handoverMethod?.trim();
+    final hasName = name != null && name.isNotEmpty;
+    final hasHandover = handover != null && handover.isNotEmpty;
+    if (!hasName && !hasHandover) return null;
+    final who = hasName ? 'Delivered to $name' : 'Delivered';
+    if (!hasHandover) return who;
+    return '$who · ${_lowerFirst(handoverLabel(handover))}';
+  }
+
+  /// Exception states the timeline renders with a warning accent.
+  bool get isWarning => const {
+    'delivery_exception',
+    'failed_delivery',
+    'payment_failed',
+    'cancelled',
+    'refunded',
+  }.contains(status.toLowerCase());
+
   @override
-  List<Object?> get props => [status, message, location, timestamp];
+  List<Object?> get props => [
+    status,
+    message,
+    location,
+    timestamp,
+    recipientName,
+    handoverMethod,
+  ];
+}
+
+String _lowerFirst(String text) =>
+    text.isEmpty ? text : '${text[0].toLowerCase()}${text.substring(1)}';
+
+/// Customer-facing label for a `deliveryUpdates[].status` value.
+String trackingStatusLabel(String status) {
+  switch (status.toLowerCase()) {
+    case 'order_placed':
+    case 'placed':
+      return 'Order Confirmed';
+    // Kept distinct from `order_placed`: both are written in the same instant,
+    // so one label for the pair read like the same step twice.
+    case 'payment_confirmed':
+    case 'paid':
+      return 'Payment Confirmed';
+    case 'courier_accepted':
+      return 'Courier Assigned';
+    case 'driver_assigned':
+      return 'Driver Assigned';
+    case 'packed':
+      return 'Order Packed';
+    case 'picked_up':
+      return 'Picked Up by Courier';
+    case 'out_for_delivery':
+      return 'Out for Delivery';
+    case 'shipped':
+      return 'Shipped';
+    case 'processing':
+      return 'Preparing Your Order';
+    case 'delivered':
+      return 'Delivered';
+    case 'branch_changed':
+      return 'Your order will be fulfilled from another store; '
+          'delivery timing may change slightly';
+    case 'delivery_exception':
+    case 'failed_delivery':
+      return 'Delivery Attempt Issue';
+    case 'payment_failed':
+      return 'Payment Failed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'refunded':
+      return 'Refunded';
+    default:
+      final text = status.replaceAll('_', ' ').trim();
+      if (text.isEmpty) return 'Update';
+      return text[0].toUpperCase() + text.substring(1);
+  }
+}
+
+/// Proof-of-delivery wording for `handoverMethod` values.
+String handoverLabel(String method) {
+  switch (method.toLowerCase()) {
+    case 'recipient':
+      return 'Handed to the recipient';
+    case 'household_member':
+      return 'Received by a household member';
+    case 'security':
+      return 'Received by security';
+    case 'contactless':
+      return 'Contactless delivery';
+    case 'other':
+      return 'Received on your behalf';
+    default:
+      return 'Delivered';
+  }
+}
+
+/// `courierDriver` on the tracking response — privacy-masked by the server:
+/// only the name, a masked phone and a plain vehicle description reach the
+/// customer. Never a full number, partner driver id or registration.
+class CourierDriver extends Equatable {
+  const CourierDriver({
+    required this.name,
+    this.phoneMasked,
+    this.vehicleType,
+    this.vehicleMake,
+    this.vehicleModel,
+    this.vehicleColor,
+  });
+
+  final String name;
+  final String? phoneMasked;
+  final String? vehicleType;
+  final String? vehicleMake;
+  final String? vehicleModel;
+  final String? vehicleColor;
+
+  /// One-line vehicle summary, e.g. "Motorbike" or "Bajaj Boxer Motorbike".
+  String get vehicleLabel => [
+    vehicleMake,
+    vehicleModel,
+    vehicleType,
+  ].where((part) => part != null && part.trim().isNotEmpty).join(' ');
+
+  @override
+  List<Object?> get props => [
+    name,
+    phoneMasked,
+    vehicleType,
+    vehicleMake,
+    vehicleModel,
+    vehicleColor,
+  ];
 }
 
 /// Live driver GPS point pushed by the courier partner after pickup —
@@ -392,15 +544,26 @@ class DriverLocation extends Equatable {
   final double longitude;
   final DateTime? recordedAt;
 
+  /// A fix older than this is no longer "live" — the courier's device has
+  /// stopped reporting, so the card greys out instead of implying movement.
+  static const staleAfter = Duration(minutes: 2);
+
+  bool isStale([DateTime? now]) {
+    final at = recordedAt;
+    if (at == null) return false;
+    return (now ?? DateTime.now()).difference(at) > staleAfter;
+  }
+
   /// Coarse "how stale is this fix" label for the tracking card.
   String freshnessLabel([DateTime? now]) {
     final at = recordedAt;
     if (at == null) return '';
     final elapsed = (now ?? DateTime.now()).difference(at);
-    if (elapsed.inSeconds < 60) return 'Updated just now';
-    if (elapsed.inMinutes < 60) return 'Updated ${elapsed.inMinutes}m ago';
-    if (elapsed.inHours < 24) return 'Updated ${elapsed.inHours}h ago';
-    return 'Updated ${elapsed.inDays}d ago';
+    if (elapsed <= staleAfter) return 'Live · updated just now';
+    final prefix = 'Last updated';
+    if (elapsed.inMinutes < 60) return '$prefix ${elapsed.inMinutes}m ago';
+    if (elapsed.inHours < 24) return '$prefix ${elapsed.inHours}h ago';
+    return '$prefix ${elapsed.inDays}d ago';
   }
 
   @override
@@ -417,6 +580,7 @@ class ShopOrderTracking extends Equatable {
     this.estimatedDeliveryDate,
     this.deliveredAt,
     this.shippingAddress,
+    this.courierDriver,
     this.lastDriverLocation,
     this.events = const [],
   });
@@ -430,9 +594,14 @@ class ShopOrderTracking extends Equatable {
   final DateTime? deliveredAt;
   final ShippingAddress? shippingAddress;
 
+  /// The assigned rider — present from `driver_assigned` onwards.
+  final CourierDriver? courierDriver;
+
   /// Latest courier driver GPS fix; only populated once the order is
   /// `shipped` and the partner is streaming locations.
   final DriverLocation? lastDriverLocation;
+
+  /// Milestones oldest first, so the list reads in the order they happened.
   final List<TrackingTimelineEvent> events;
 
   bool get isTerminal =>
@@ -444,7 +613,57 @@ class ShopOrderTracking extends Equatable {
     status,
     carrier,
     trackingNumber,
+    courierDriver,
     lastDriverLocation,
     events,
+  ];
+}
+
+/// `POST /api/v1/shop/delivery/quote` — live cart + destination pricing before
+/// an order exists. The server owns the fee; the app only displays it.
+class DeliveryQuote extends Equatable {
+  const DeliveryQuote({
+    required this.subtotal,
+    required this.discount,
+    required this.deliveryFee,
+    required this.total,
+    this.productsTotal,
+    this.locationCode,
+    this.totalWeightKg,
+    this.weightEstimated = false,
+    this.estimatedWeightItems = const [],
+    this.estimatedDurationMinutes,
+    this.estimatedDistanceKm,
+  });
+
+  final double subtotal;
+  final double discount;
+  final double deliveryFee;
+
+  /// `subtotal - discount + deliveryFee` — the amount checkout will charge.
+  final double total;
+  final double? productsTotal;
+  final String? locationCode;
+  final double? totalWeightKg;
+
+  /// True when any line fell back to a pack-size/default weight, so the UI
+  /// shows an "estimated weight" note instead of blocking the order.
+  final bool weightEstimated;
+  final List<String> estimatedWeightItems;
+
+  /// Non-sensitive fulfilment estimate from the quote (`fulfillment` block).
+  final int? estimatedDurationMinutes;
+  final double? estimatedDistanceKm;
+
+  @override
+  List<Object?> get props => [
+    subtotal,
+    discount,
+    deliveryFee,
+    total,
+    weightEstimated,
+    estimatedWeightItems,
+    estimatedDurationMinutes,
+    estimatedDistanceKm,
   ];
 }

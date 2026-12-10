@@ -171,6 +171,7 @@ class _PaymentReturnScreenState extends ConsumerState<PaymentReturnScreen> {
           serviceLabel: isData ? 'data bundle' : 'airtime',
           icon: isData ? Icons.wifi_rounded : Icons.call_rounded,
           onDone: _finishToHome,
+          onMinimize: _finishToHome,
           onNewTransaction: () => _continueAnotherTransaction(isData),
         );
       }

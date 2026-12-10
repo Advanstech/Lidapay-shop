@@ -1,4 +1,4 @@
-<!-- # LidaPay Shop API — Mobile App Handoff
+# LidaPay Shop API — Mobile App Handoff
 
 API contract for the shop & checkout flow in the Flutter app. Interactive Swagger UI
 is available at `https://api.advansistechnologies.com/api-doc` (tag: **Shop**); a
@@ -32,7 +32,9 @@ in the app.
 | `discountPrice` | Promo price (commission also applied). `0` or absent = not discounted. |
 | **Effective price** | `discountPrice > 0 ? discountPrice : price` — always display and pay this. |
 
-Images: use `imageUrl` (string) or `images[0]` — already a public CDN URL.
+Images: use `imageUrl` (string) or `images[0]`. The API returns them already
+routed through LidaPay (`GET /api/v1/shop/images/{path}`), so load the URL as
+returned — do not rewrite or strip the host. Responses are cacheable for a week.
 
 ```jsonc
 // Product object (abridged)
@@ -44,8 +46,8 @@ Images: use `imageUrl` (string) or `images[0]` — already a public CDN URL.
   "stock": 100,
   "sku": "18339",
   "brand": "Long Mountain",
-  "imageUrl": "https://.../products/18339.webp",
-  "images": ["https://.../products/18339.webp"],
+  "imageUrl": "https://api.advansistechnologies.com/api/v1/shop/images/products/18339.webp",
+  "images": ["https://api.advansistechnologies.com/api/v1/shop/images/products/18339.webp"],
   "attributes": { "size": "75cl", "type": "Ruby Cabernet" },
   "category": { "_id": "...", "name": "Alcohol" },
   "active": true,
@@ -143,6 +145,13 @@ fields such as `attributes` are not copied into cart items.
 
 Errors: `400` on insufficient stock / inactive product, `404` when product or cart item missing.
 
+### Delivery quote before checkout
+
+- `GET /api/v1/shop/delivery/rate-card` — public F&N location and weight tariff.
+- `POST /api/v1/shop/delivery/quote` — authenticated; body is `{ "shippingAddress": { ... } }`. Returns live `subtotal`, `discount`, `productsTotal`, `deliveryCharge` fields, `deliveryFee`, and the combined `total` without creating an order or changing stock.
+
+Show this quote on the checkout review screen. Requote after changing the cart or destination. All sellable products need a positive catalog `weight` in kg; otherwise quote/checkout returns `400` naming the products that need weight data.
+
 ---
 
 ## 4. Checkout (auth required)
@@ -171,31 +180,15 @@ Errors: `400` on insufficient stock / inactive product, `404` when product or ca
 // fields, so the profile fallback returns 400 "Shipping address incomplete".
 ```
 
-### Courier address, location, and KYC boundary
+### Delivery destination, tariff, and privacy boundary
 
-The checkout contract accepts the `shippingAddress` fields shown above, plus
-customer destination coordinates used for courier delivery quotes:
+- `shippingAddress.latitude` / `shippingAddress.longitude` are required together at checkout (latitude `-90` to `90`, longitude `-180` to `180`). Capture the customer's confirmed drop-off pin on-device. A manual pin does not require device-location permission.
+- `deliveryDistanceKm` is optional routing metadata only. If omitted, the backend computes pickup-to-customer road distance when both pins and Maps are configured. It never controls the payable delivery fee.
+- F&N base rates are Main Accra GHS 25; Spintex/Madina GHS 30; Tema Communities 1–12 GHS 40; Kasoa/Oyarifa GHS 60; Prampram/Dawenya GHS 60; and all outstations a confirmed fixed GHS 80.
+- The base includes 3 kg per order. Every started additional kilogram adds GHS 5. The server multiplies each catalog product weight by its cart quantity.
+- The app never sends a delivery fee. Checkout stores `deliveryCharge` and returns `deliveryFee` and `total = subtotal - discount + deliveryFee`; pay that exact total.
 
-- `shippingAddress.latitude` / `shippingAddress.longitude` — optional customer
-  drop-off coordinates in decimal degrees (latitude `-90` to `90`, longitude
-  `-180` to `180`). Send both together or neither. Capture them on-device when
-  the customer pins/confirms their delivery destination on the map. This does
-  not require device location permission if the user places the pin manually.
-- `deliveryDistanceKm` — optional driving distance in kilometers that the
-  app/web computes via Google Maps from the pickup point to the customer
-  destination. The backend stores it on the order and uses it (along with the
-  pickup address) to calculate the delivery fee at checkout from the server's
-  rate card. When omitted and customer coordinates are present, the backend
-  calculates the distance server-side instead; the stored
-  `deliveryDistance.source` records which side computed it (`client` or
-  `server`). `deliveryDistance` may be absent when no coordinates are shared
-  and the server cannot compute it.
-
-Only request location permission when the delivery flow requires it, and keep
-a manual address path for customers who decline. LidaPay calculates the
-delivery fee at checkout from a server-side rate card based on
-`deliveryDistance.km` — the app does **not** send a delivery fee, and the
-customer sees the final fee (included in `order.total`) before paying.
+Only request location permission when the delivery flow requires it. Customer GPS remains private to authenticated checkout/tracking and the assigned courier.
 
 `deliveryUpdates[].location` is a human-readable tracking timeline value; it is
 not the customer's or driver's GPS coordinates. Driver GPS is sent separately
@@ -208,8 +201,9 @@ on the customer tracking response.
   "_id": "66f...",
   "orderNumber": "LPS260912482913",
   "items": [{ "productId": "...", "name": "...", "sku": "18339", "description": "Product description", "price": 69.29, "quantity": 2, "images": [] }],
-  "subtotal": 153.98, "discount": 15.40, "deliveryFee": 5,
-  "total": 138.58, "currency": "GHS",
+  "subtotal": 153.98, "discount": 15.40, "deliveryFee": 25,
+  "total": 163.58, "currency": "GHS",
+  "deliveryCharge": { "locationCode": "main_accra", "totalWeightKg": 1.2, "baseFeeGhs": 25, "billableAdditionalKg": 0, "additionalWeightFeeGhs": 0, "deliveryFee": 25 },
   "status": "pending", "paymentStatus": "pending",
   "paymentMethod": "momo",
   "deliveryUpdates": [{ "status": "order_placed", "message": "...", "timestamp": "..." }]
@@ -242,7 +236,7 @@ backend marks the order paid/failed automatically when payment completes.
   "email": "kofi@example.com",
   "phoneNumber": "233241120481",
   "userId": "<user ObjectId>",
-  "amount": 158.58,
+  "amount": 163.58,
   "shopOrderNumber": "LPS260912482913",      // ← links payment to the order
   "orderDesc": "Lidapay shop order LPS260912482913",
   "transType": "MOMO"
@@ -286,7 +280,7 @@ initiation is asynchronous and is not proof of payment.
     "ServiceName": "debitwallet",            // GTBank customer-payment service for this shop flow
     "ServiceNumber": "0241120481",           // the momo number to debit (customer-selected)
     "SecondaryServiceNumber": "",
-    "Amount": "158.58",                      // string, exact order total
+    "Amount": "163.58",                      // string, exact order total
     "Remarks": "Lidapay shop order LPS260912482913",
     "PaidBy": "Kofi Mensah",
     "PayeeName": "Lidapay"
@@ -325,7 +319,7 @@ mobile-money payment method.
 
 | GET | `/api/v1/shop/orders/{id}` | Order detail (own orders only) |
 | GET | `/api/v1/shop/orders/number/{orderNumber}` | **Public** lookup by order number — returns the full order **without** customer GPS coordinates; treat `orderNumber` as a shareable tracking ID, don't expose it where it shouldn't be |
-| GET | `/api/v1/shop/orders/{id}/tracking` | Tracking: `orderNumber`, `status`, `trackingNumber`, `carrier`, `estimatedDeliveryDate`, `deliveredAt`, `deliveryUpdates[]`, `lastDriverLocation`, `shippingAddress` (with `latitude`/`longitude` when shared) |
+| GET | `/api/v1/shop/orders/{id}/tracking` | Tracking: `orderNumber`, `status`, `trackingNumber`, `carrier`, `courierDriver` (privacy-masked), `estimatedDeliveryDate`, `deliveredAt`, `deliveryUpdates[]`, `lastDriverLocation`, `shippingAddress` (with `latitude`/`longitude` when shared) |
 | POST | `/api/v1/shop/orders/{id}/cancel` | `{ "reason": "..." }` — only pending/processing orders; restores stock |
 
 ### Status values
@@ -333,10 +327,14 @@ mobile-money payment method.
 - **`status`**: `pending` → `paid` → `processing` → `shipped` → `delivered` (also `cancelled`, `refunded`)
 - **`paymentStatus`**: `pending` | `success` | `failed` | `refunded`
 - **`deliveryUpdates[].status`**: `order_placed`, `payment_confirmed`,
-  `payment_failed`, `courier_accepted`, courier events (`packed`, `picked_up`,
-  `out_for_delivery`, `delivered`, `delivery_exception`, `failed_delivery`),
-  and raw order-status values (`paid`, `processing`, `shipped`, `cancelled`,
-  `refunded`) pushed by fulfilment/admin updates — render as a timeline.
+  `payment_failed`, `courier_accepted`, courier events (`driver_assigned`,
+  `packed`, `picked_up`, `out_for_delivery`, `delivered`, `delivery_exception`,
+  `failed_delivery`), `branch_changed` (fulfilment reroute — intentionally
+  generic, see below), and raw order-status values (`paid`, `processing`,
+  `shipped`, `cancelled`, `refunded`) pushed by fulfilment/admin updates —
+  render as a timeline. All of these except the `branch_changed`/admin entries
+  have been verified live against the production courier integration
+  (December 10, 2026).
 
 ### Live driver map & Order Tracking screen updates (Mobile App Responsibilities)
 
@@ -348,7 +346,7 @@ Authorization: Bearer <customer-access-token>
 ```
 *(Use the order's Mongo `_id`, not `orderNumber`.)*
 
-Example response:
+Example response (shapes verified against live production courier traffic, December 10, 2026):
 ```json
 {
   "_id": "66f000000000000000000001",
@@ -366,6 +364,11 @@ Example response:
     "region": "Greater Accra",
     "country": "Ghana"
   },
+  "courierDriver": {
+    "name": "King Nabla",
+    "phoneMasked": "***-***-3201",
+    "vehicle": { "type": "Motorbike" }
+  },
   "lastDriverLocation": {
     "latitude": 5.6037,
     "longitude": -0.187,
@@ -373,14 +376,31 @@ Example response:
   },
   "deliveryUpdates": [
     {
+      "status": "order_placed",
+      "message": "Order has been placed successfully",
+      "timestamp": "2026-11-04T09:30:00.000Z"
+    },
+    {
+      "status": "payment_confirmed",
+      "message": "Payment confirmed successfully",
+      "timestamp": "2026-11-04T09:30:05.000Z"
+    },
+    {
       "status": "courier_accepted",
       "message": "Courier accepted the delivery job",
       "timestamp": "2026-11-04T09:45:00.000Z"
     },
     {
+      "status": "driver_assigned",
+      "timestamp": "2026-11-04T09:50:00.000Z"
+    },
+    {
+      "status": "packed",
+      "timestamp": "2026-11-04T09:55:00.000Z"
+    },
+    {
       "status": "picked_up",
-      "message": "Parcel picked up from Melcom warehouse",
-      "location": "Spintex Road, Accra",
+      "message": "Parcel picked up",
       "timestamp": "2026-11-04T10:00:00.000Z"
     },
     {
@@ -393,30 +413,55 @@ Example response:
 }
 ```
 
+Note how real courier events (`driver_assigned`, `packed`, …) frequently arrive **without** `message` or `location` — both are optional in the courier contract. Render a localized fallback label per status and only append `message`/`location` when present; never show empty rows.
+
+Once the courier completes the job, the final entry is:
+
+```json
+{
+  "status": "delivered",
+  "recipientName": "Ama Mensah",
+  "handoverMethod": "recipient",
+  "timestamp": "2026-11-04T10:42:00.000Z"
+}
+```
+
+`handoverMethod` is one of `recipient`, `household_member`, `security`, `contactless`, `other` — render it as the proof-of-delivery line (e.g. "Delivered to Ama Mensah · received by household member"). The partner's internal `proofReference` is never exposed to customers.
+
 #### What the Mobile App Needs to Implement on the Tracking Screen:
 
 1. **Render the Live Driver Pin on Google Maps (`lastDriverLocation`)**
    - Configure the Google Maps SDK for Android/iOS using LidaPay's own restricted Google Maps API key (never embed courier partner credentials in the app).
-   - When `status === "shipped"` and `lastDriverLocation` is present (`latitude`, `longitude`), display the map with a driver/rider marker at those coordinates.
-   - Show a staleness/timestamp indicator (e.g., *"Updated X seconds ago"*) derived from `lastDriverLocation.recordedAt`, and handle missing or stale coordinates gracefully before pickup.
+   - When `status === "shipped"` and `lastDriverLocation` is present (`latitude`, `longitude`), display the map with a driver/rider marker at those coordinates. Positions only exist **after `picked_up`** — there is no driver location while the order is `processing` or before pickup.
+   - Show a staleness/timestamp indicator (e.g., *"Updated X seconds ago"*) derived from `lastDriverLocation.recordedAt`. The server discards out-of-order positions, so when the courier's connectivity is poor `recordedAt` can age — grey out the marker and show "last updated X min ago" once it is older than ~2 minutes instead of presenting it as live.
 
-2. **Poll Every 5–10 Seconds While the Tracking Screen is Active**
+2. **Poll Every 5–10 Seconds While the Tracking Screen is Active — courier progress has no push notifications**
    - While the order `status` is `"processing"` or `"shipped"` **and** the tracking screen is visible in the foreground, poll `GET /api/v1/shop/orders/{order._id}/tracking` every **5–10 seconds**.
    - Update/animate the Google Maps marker whenever `lastDriverLocation` changes.
    - **Stop polling** immediately when the customer leaves the screen, backgrounds the app, or when `status` reaches `"delivered"` or `"cancelled"`.
+   - **Important:** the backend does **not** dispatch FCM or in-app push notifications for courier events (`driver_assigned`, `packed`, `picked_up`, `out_for_delivery`, `delivered`) or GPS updates. Do not wait for a push. Refresh the order list/detail when the app returns to the foreground or the user opens the orders tab, so progress that happened while the app was closed is still surfaced.
 
 3. **Display the Delivery Status Timeline (`deliveryUpdates`)**
-   - Render `deliveryUpdates` as a step-by-step timeline showing `status`, `message`, optional `location`, and `timestamp`:
-     - `order_placed` / `payment_confirmed` → *"Order Confirmed"*
+   - **Sort client-side by `timestamp`** — the courier backend may batch events, so array order is not guaranteed to match event time.
+   - Render `deliveryUpdates` as a step-by-step timeline showing `status`, optional `message`, optional `location`, and `timestamp`. `message`/`location` are often absent on real courier events — fall back to these localized labels and append the partner's `message`/`location` only when present:
+     - `order_placed` → *"Order Confirmed"*
+     - `payment_confirmed` → *"Payment Confirmed"* (two distinct rows — the backend writes both in the same instant, so sharing one label made the timeline look like a repeated step)
      - `courier_accepted` → *"Courier Assigned"*
+     - `driver_assigned` → *"Driver Assigned"* (the driver card below appears at this point)
      - `packed` → *"Order Packed"*
      - `picked_up` → *"Picked Up by Courier"*
      - `out_for_delivery` → *"Out for Delivery"*
+     - `branch_changed` → *"Your order will be fulfilled from another store; delivery timing may change slightly"*
      - `delivery_exception` / `failed_delivery` → *"Delivery Attempt Issue"* (show warning state)
-     - `delivered` → *"Delivered"*
+     - `delivered` → *"Delivered"* (with `recipientName` / `handoverMethod` when present)
 
 4. **Display Carrier & ETA Summary Header**
-   - Show `carrier` (e.g., `"Frank Courier"`), `trackingNumber` (e.g., `"FRANK-TRACK-0001"`), and `estimatedDeliveryDate` (or `deliveredAt` once completed) at the top of the tracking card.
+   - Show `carrier` (e.g., `"Frank Courier"`), `trackingNumber` (e.g., `"FRANK-TRACK-0001"`), and `estimatedDeliveryDate` (or `deliveredAt` once completed) at the top of the tracking card. `carrier`/`trackingNumber` first appear at `courier_accepted`; `estimatedDeliveryDate` can be revised by later courier events — re-render it on every poll instead of caching it.
+
+5. **Display the Driver Card (`courierDriver`)**
+   - After `driver_assigned`, the response includes `courierDriver`: `name`, `phoneMasked` (e.g. `"***-***-3201"`), and `vehicle` with optional `type`/`make`/`model`/`color`. Render it as a "Your rider" card (e.g. *"King Nabla · Motorbike"*).
+   - Privacy is enforced server-side: the driver's full phone number, `partnerDriverId`, and vehicle registration number are **never** returned to the customer. `phoneMasked` is display-only — do not build a call-the-driver button or expect a dialable number.
+   - All `vehicle` fields are optional during the integration phase; the whole `courierDriver` object is absent until the courier sends `driver_assigned`.
 
 #### Mobile App Responsibilities for Delivery Distance
 
@@ -429,7 +474,7 @@ Before checkout, the mobile app should:
 ### Recommended app flow
 
 ```
-Browse products → sync cart → POST /checkout (get orderNumber + total)
+Browse products → sync cart → POST /delivery/quote → POST /checkout (get orderNumber + total)
 → initiate payment (GTPay or ExpressPay, amount = order.total)
 → poll payment status endpoint → poll GET /orders/{id} until status=paid
 → tracking screen reads GET /orders/{id}/tracking
@@ -445,8 +490,6 @@ Browse products → sync cart → POST /checkout (get orderNumber + total)
   `paymentStatus: failed` (order stays `pending`, so payment can be retried).
   GTBank has cleared GTPay for production. The API initiation response may be
   `PENDING`; only the final server-reconciled status is a receipt state.
-- The server calculates the delivery fee at checkout from a rate card based on
-  `deliveryDistance.km` (see `DELIVERY_RATE_CARD` in `.env`); the mobile client
-  must not set or calculate the fee.
+- The server calculates delivery from the F&N destination/weight tariff. The mobile client must not set the fee or use distance as the price. Positive product weights are mandatory for quote/checkout.
 - Admin endpoints (`/admin/orders/*`, product/category writes) exist in Swagger but
-  are not for app use. -->
+  are not for app use.

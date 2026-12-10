@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +14,12 @@ import '../providers.dart';
 /// Product detail presented as a full-height sheet from the browse grid.
 /// If the user picks a product from "You Might Also Like", the active sheet
 /// smoothly collapses first and the newly selected product sheet slides in.
+///
+/// The body is a scrollable, which wins the vertical gesture arena — a plain
+/// [showModalBottomSheet] therefore cannot be pulled down anywhere except its
+/// unpainted edges. [DraggableScrollableSheet] hands the drag back: the content
+/// scrolls while it is scrolled, and the same pull shrinks and dismisses the
+/// sheet once the content is back at the top.
 Future<void> showProductDetailSheet(
   BuildContext context,
   ShopProduct product,
@@ -27,11 +33,19 @@ Future<void> showProductDetailSheet(
       useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.94,
-        child: ProductDetailSheet(
+      // The sheet below owns the pull-down gesture.
+      enableDrag: false,
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.94,
+        minChildSize: 0.45,
+        maxChildSize: 0.94,
+        snap: true,
+        shouldCloseOnMinExtent: true,
+        builder: (context, scrollController) => ProductDetailSheet(
           key: ValueKey('product-detail-${chosen.id}'),
           product: chosen,
+          scrollController: scrollController,
         ),
       ),
     );
@@ -44,9 +58,17 @@ Future<void> showProductDetailSheet(
 }
 
 class ProductDetailSheet extends ConsumerStatefulWidget {
-  const ProductDetailSheet({super.key, required this.product});
+  const ProductDetailSheet({
+    super.key,
+    required this.product,
+    this.scrollController,
+  });
 
   final ShopProduct product;
+
+  /// Supplied by [DraggableScrollableSheet] so a downward pull anywhere on the
+  /// body drags the sheet instead of dead-ending in the scroll view.
+  final ScrollController? scrollController;
 
   @override
   ConsumerState<ProductDetailSheet> createState() => _ProductDetailSheetState();
@@ -173,6 +195,7 @@ class _ProductDetailSheetState extends ConsumerState<ProductDetailSheet> {
           children: [
             Expanded(
               child: SingleChildScrollView(
+                controller: widget.scrollController,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

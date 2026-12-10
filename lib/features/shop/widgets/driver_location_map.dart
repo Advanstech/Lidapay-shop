@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -38,7 +38,8 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
   void didUpdateWidget(DriverLocationMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     final next = _target;
-    final moved = _shownAt == null ||
+    final moved =
+        _shownAt == null ||
         (_shownAt!.latitude - next.latitude).abs() > 0.00001 ||
         (_shownAt!.longitude - next.longitude).abs() > 0.00001;
     if (!moved) return;
@@ -58,6 +59,10 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
     final scheme = theme.colorScheme;
     final loc = widget.location;
     final freshness = loc.freshnessLabel();
+    // A fix older than ~2 minutes is no longer live: the courier's device has
+    // stopped reporting, so the pin greys out instead of implying movement.
+    final stale = loc.isStale();
+    final accent = stale ? scheme.onSurfaceVariant : AppColors.primary;
 
     return Container(
       decoration: BoxDecoration(
@@ -72,23 +77,31 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
           SizedBox(
             height: 180,
             width: double.infinity,
-            child: _mapBody(scheme),
+            child: Opacity(
+              opacity: stale ? 0.6 : 1,
+              child: _mapBody(scheme, stale: stale),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             child: Row(
               children: [
                 Icon(
-                  Icons.local_shipping_outlined,
+                  stale
+                      ? Icons.location_off_outlined
+                      : Icons.local_shipping_outlined,
                   size: 15,
-                  color: AppColors.primary,
+                  color: accent,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Driver is en route',
+                    stale
+                        ? 'Driver position may be out of date'
+                        : 'Driver is en route',
                     style: theme.textTheme.labelMedium?.copyWith(
                       fontWeight: FontWeight.w700,
+                      color: stale ? scheme.onSurfaceVariant : null,
                     ),
                   ),
                 ),
@@ -107,7 +120,7 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
     );
   }
 
-  Widget _mapBody(ColorScheme scheme) {
+  Widget _mapBody(ColorScheme scheme, {bool stale = false}) {
     final target = _target;
     if (!AppConstants.googleMapsConfigured || kIsWeb) {
       return _coordsFallback(scheme, target);
@@ -119,7 +132,7 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
           markerId: const MarkerId('driver'),
           position: target,
           icon: BitmapDescriptor.defaultMarkerWithHue(
-            BitmapDescriptor.hueAzure,
+            stale ? BitmapDescriptor.hueRose : BitmapDescriptor.hueAzure,
           ),
           infoWindow: const InfoWindow(title: 'Courier driver'),
         ),
@@ -154,9 +167,8 @@ class _DriverLocationMapState extends State<DriverLocationMap> {
           const SizedBox(height: 2),
           Text(
             'Live driver position',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
       ),

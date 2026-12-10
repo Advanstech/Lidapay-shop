@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/core/deep_links.dart';
@@ -120,6 +120,31 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
     expect(find.textContaining('Hello,'), findsOneWidget);
+  });
+
+  testWidgets('OTP boxes stay inside a narrow pane instead of overflowing', (
+    tester,
+  ) async {
+    // Reproduces the web panel that threw "RenderFlex overflowed by 67 pixels":
+    // fixed-width boxes no longer fit once the pane is this narrow.
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({'onboarding_seen_v1': true});
+    await pumpMockApp(tester);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    await tester.enterText(find.byType(TextFormField).at(0), '0244588584');
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    expect(find.byKey(const ValueKey('otp_box_5')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    final lastBox = tester.getRect(find.byKey(const ValueKey('otp_box_5')));
+    final pane = tester.getRect(find.byKey(const ValueKey('otp_pane')));
+    expect(lastBox.right, lessThanOrEqualTo(pane.right + 0.5));
   });
 
   testWidgets('API validation error from login is rendered inline', (

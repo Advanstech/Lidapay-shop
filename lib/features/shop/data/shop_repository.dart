@@ -29,6 +29,12 @@ abstract class ShopRepository {
   /// DELETE /api/v1/shop/cart/clear
   Future<Cart> clearCart();
 
+  /// POST /api/v1/shop/delivery/quote — prices the current server cart for a
+  /// destination without creating an order or touching stock. Returns the
+  /// live `deliveryFee`, the combined `total`, and a non-sensitive
+  /// fulfilment estimate. The app must never compute or send the fee.
+  Future<DeliveryQuote> getDeliveryQuote(ShippingAddress shippingAddress);
+
   /// POST /api/v1/shop/checkout — creates a pending order from the server
   /// cart and calculates the server-side `deliveryFee` and `total`.
   /// The mobile client must not send a client-computed delivery fee.

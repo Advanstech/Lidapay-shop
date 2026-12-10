@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -77,10 +77,11 @@ class _ShippingAddressSheetState extends State<_ShippingAddressSheet> {
     text: widget.initial?.deliveryInstructions ?? '',
   );
 
-  /// Optional customer delivery-pin coordinates. Sent only when both lat/lng
-  /// are present so customers who decline map/location can still check out
-  /// with a manual street address.
+  /// Customer delivery-pin coordinates. Checkout requires both coordinates
+  /// (the backend prices and routes the courier from them), so the sheet
+  /// refuses to submit without a confirmed pin.
   DeliveryPin? _pin;
+  bool _pinError = false;
 
   @override
   void initState() {
@@ -120,11 +121,16 @@ class _ShippingAddressSheetState extends State<_ShippingAddressSheet> {
     if (pin == null || !mounted) return;
     setState(() {
       _pin = pin;
+      _pinError = false;
     });
   }
 
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_pin == null) {
+      setState(() => _pinError = true);
+      return;
+    }
     HapticFeedback.mediumImpact();
     Navigator.of(context).pop(
       ShippingAddress(
@@ -146,58 +152,82 @@ class _ShippingAddressSheetState extends State<_ShippingAddressSheet> {
 
   Widget _pinSection(ColorScheme scheme) {
     final pin = _pin;
-    return InkWell(
-      onTap: _pickPin,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: pin != null
-              ? AppColors.primaryTint.withValues(alpha: 0.5)
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+    final missing = _pinError && pin == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          onTap: _pickPin,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: scheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              pin != null ? Icons.place_rounded : Icons.add_location_alt_rounded,
-              size: 22,
-              color: pin != null ? AppColors.primary : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Delivery pin on map',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    pin != null
-                        ? '${pin.latitude.toStringAsFixed(5)}, '
-                              '${pin.longitude.toStringAsFixed(5)} — tap to adjust'
-                        : 'Optional — tap to drop a pin for courier routing',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: pin != null
+                  ? AppColors.primaryTint.withValues(alpha: 0.5)
+                  : scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: missing
+                    ? scheme.error
+                    : scheme.outlineVariant.withValues(alpha: 0.5),
               ),
             ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: scheme.onSurfaceVariant,
+            child: Row(
+              children: [
+                Icon(
+                  pin != null
+                      ? Icons.place_rounded
+                      : Icons.add_location_alt_rounded,
+                  size: 22,
+                  color: missing
+                      ? scheme.error
+                      : pin != null
+                      ? AppColors.primary
+                      : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Delivery pin on map',
+                        style: Theme.of(context).textTheme.labelLarge
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        pin != null
+                            ? '${pin.latitude.toStringAsFixed(5)}, '
+                                  '${pin.longitude.toStringAsFixed(5)} — tap to adjust'
+                            : 'Required — tap to drop your delivery pin',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: missing
+                              ? scheme.error
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+        if (missing)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text(
+              'Set your delivery pin so the courier can route the order.',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: scheme.error),
+            ),
+          ),
+      ],
     );
   }
 
@@ -206,9 +236,7 @@ class _ShippingAddressSheetState extends State<_ShippingAddressSheet> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Container(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(context).height * 0.88,
@@ -351,7 +379,7 @@ class _ShippingAddressSheetState extends State<_ShippingAddressSheet> {
                 _pinSection(scheme),
                 const SizedBox(height: 22),
                 AppButton(
-                  label: 'Continue to Payment',
+                  label: 'Review & Continue',
                   icon: const Icon(
                     Icons.arrow_forward_rounded,
                     color: Colors.white,

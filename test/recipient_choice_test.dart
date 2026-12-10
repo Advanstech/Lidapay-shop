@@ -9,6 +9,7 @@ import 'package:lidapay_app/core/network/api_client.dart';
 import 'package:lidapay_app/core/network/api_exception.dart';
 import 'package:lidapay_app/core/network/token_store.dart';
 import 'package:lidapay_app/features/dashboard/providers.dart';
+import 'package:lidapay_app/features/dashboard/widgets/pending_topups_card.dart';
 import 'package:lidapay_app/features/lida_value/data/lv_attempt_store.dart';
 import 'package:lidapay_app/features/lida_value/providers.dart';
 import 'package:lidapay_app/features/payments/data/pending_payment.dart';
@@ -431,28 +432,34 @@ void main() {
   });
 
   group('LidaValueTopupNotifier', () {
-    test('USE is one backend call — never a second provider delivery', () async {
-      final services = _RecordingLidaServices();
-      final notifier = LidaValueTopupNotifier(services, await _attemptStore());
-      final draft = PendingPayment.ghanaAirtime(
-        reference: 'LDP-3',
-        clientReference: 'LDP-test-rc-5',
-        amount: 10,
-        recipientNumber: '0244588584',
-        networkId: '4',
-        saveToLidaValue: false,
-        isSelfTopup: true,
-        orderDesc: 'use',
-      );
-      await notifier.execute(
-        draft: draft,
-        funding: ServiceFunding.lidaValueUse,
-        serviceType: 'AIRTIME',
-      );
-      expect(notifier.state.phase, LidaTopupPhase.completed);
-      expect(services.calls, ['use:0244588584:10.0:AIRTIME:LDP-test-rc-5']);
-      expect(services.calls.where((c) => c.startsWith('deliver')), isEmpty);
-    });
+    test(
+      'USE is one backend call — never a second provider delivery',
+      () async {
+        final services = _RecordingLidaServices();
+        final notifier = LidaValueTopupNotifier(
+          services,
+          await _attemptStore(),
+        );
+        final draft = PendingPayment.ghanaAirtime(
+          reference: 'LDP-3',
+          clientReference: 'LDP-test-rc-5',
+          amount: 10,
+          recipientNumber: '0244588584',
+          networkId: '4',
+          saveToLidaValue: false,
+          isSelfTopup: true,
+          orderDesc: 'use',
+        );
+        await notifier.execute(
+          draft: draft,
+          funding: ServiceFunding.lidaValueUse,
+          serviceType: 'AIRTIME',
+        );
+        expect(notifier.state.phase, LidaTopupPhase.completed);
+        expect(services.calls, ['use:0244588584:10.0:AIRTIME:LDP-test-rc-5']);
+        expect(services.calls.where((c) => c.startsWith('deliver')), isEmpty);
+      },
+    );
 
     test('SEND debits then delivers without the self flag', () async {
       final services = _RecordingLidaServices();
@@ -473,7 +480,10 @@ void main() {
         serviceType: 'AIRTIME',
       );
       expect(notifier.state.phase, LidaTopupPhase.completed);
-      expect(services.calls.first, 'send:0201234567:15.0:AIRTIME:LDP-test-rc-6');
+      expect(
+        services.calls.first,
+        'send:0201234567:15.0:AIRTIME:LDP-test-rc-6',
+      );
       expect(services.calls.last, contains(':false'));
     });
 
@@ -500,28 +510,34 @@ void main() {
       expect(services.calls.where((c) => c.startsWith('deliver')), isEmpty);
     });
 
-    test('SEND delivery failure after debit keeps the debit reference', () async {
-      final services = _FailingDeliveryServices();
-      final notifier = LidaValueTopupNotifier(services, await _attemptStore());
-      final draft = PendingPayment.ghanaAirtime(
-        reference: 'LDP-6',
-        clientReference: 'LDP-test-rc-8',
-        amount: 10,
-        recipientNumber: '0201234567',
-        networkId: '4',
-        saveToLidaValue: false,
-        isSelfTopup: false,
-        orderDesc: 'send',
-      );
-      await notifier.execute(
-        draft: draft,
-        funding: ServiceFunding.lidaValueSend,
-        serviceType: 'AIRTIME',
-      );
-      expect(notifier.state.phase, LidaTopupPhase.failed);
-      expect(notifier.state.debitReference, isNotNull);
-      expect(services.calls.first, startsWith('send:'));
-    });
+    test(
+      'SEND delivery failure after debit keeps the debit reference',
+      () async {
+        final services = _FailingDeliveryServices();
+        final notifier = LidaValueTopupNotifier(
+          services,
+          await _attemptStore(),
+        );
+        final draft = PendingPayment.ghanaAirtime(
+          reference: 'LDP-6',
+          clientReference: 'LDP-test-rc-8',
+          amount: 10,
+          recipientNumber: '0201234567',
+          networkId: '4',
+          saveToLidaValue: false,
+          isSelfTopup: false,
+          orderDesc: 'send',
+        );
+        await notifier.execute(
+          draft: draft,
+          funding: ServiceFunding.lidaValueSend,
+          serviceType: 'AIRTIME',
+        );
+        expect(notifier.state.phase, LidaTopupPhase.failed);
+        expect(notifier.state.debitReference, isNotNull);
+        expect(services.calls.first, startsWith('send:'));
+      },
+    );
 
     test('a timed-out debit keeps the attempt so a retry reuses it', () async {
       final services = _TimeoutDebitServices();
@@ -549,35 +565,38 @@ void main() {
       expect(store.load()!.draft.clientReference, 'LDP-test-rc-9');
     });
 
-    test('a retry of the same purchase reuses the idempotency reference',
-        () async {
-      final services = _TimeoutDebitServices();
-      final store = await _attemptStore();
-      final notifier = LidaValueTopupNotifier(services, store);
-      PendingPayment draftFor(String reference) => PendingPayment.ghanaAirtime(
-        reference: reference,
-        clientReference: 'LDP-test-rc-10',
-        amount: 10,
-        recipientNumber: '0201234567',
-        networkId: '4',
-        saveToLidaValue: false,
-        isSelfTopup: false,
-        orderDesc: 'send',
-      );
-      await notifier.execute(
-        draft: draftFor('LDP-10'),
-        funding: ServiceFunding.lidaValueSend,
-        serviceType: 'AIRTIME',
-      );
-      await notifier.execute(
-        draft: draftFor('LDP-10b'),
-        funding: ServiceFunding.lidaValueSend,
-        serviceType: 'AIRTIME',
-      );
-      // Both attempts carry the same reference, so the backend can dedupe.
-      expect(services.calls.first, contains('LDP-test-rc-10'));
-      expect(services.calls.last, contains('LDP-test-rc-10'));
-    });
+    test(
+      'a retry of the same purchase reuses the idempotency reference',
+      () async {
+        final services = _TimeoutDebitServices();
+        final store = await _attemptStore();
+        final notifier = LidaValueTopupNotifier(services, store);
+        PendingPayment draftFor(String reference) =>
+            PendingPayment.ghanaAirtime(
+              reference: reference,
+              clientReference: 'LDP-test-rc-10',
+              amount: 10,
+              recipientNumber: '0201234567',
+              networkId: '4',
+              saveToLidaValue: false,
+              isSelfTopup: false,
+              orderDesc: 'send',
+            );
+        await notifier.execute(
+          draft: draftFor('LDP-10'),
+          funding: ServiceFunding.lidaValueSend,
+          serviceType: 'AIRTIME',
+        );
+        await notifier.execute(
+          draft: draftFor('LDP-10b'),
+          funding: ServiceFunding.lidaValueSend,
+          serviceType: 'AIRTIME',
+        );
+        // Both attempts carry the same reference, so the backend can dedupe.
+        expect(services.calls.first, contains('LDP-test-rc-10'));
+        expect(services.calls.last, contains('LDP-test-rc-10'));
+      },
+    );
 
     test('an already debited purchase is never debited again', () async {
       final services = _RecordingLidaServices();
@@ -706,38 +725,201 @@ void main() {
     expect(wentHome, isTrue);
   });
 
-  test('describeSettledTopup formats direct acceptance and Lida Value fallback', () {
-    const tracked = TrackedPendingTopup(
-      topupOrderId: 'TXN-1',
-      recipient: '0549017820',
-      serviceLabel: 'data bundle',
-    );
-    final direct = describeSettledTopup(
-      const TopupOrderStatus(
-        topupOrderId: 'TXN-1',
-        state: TopupState.deliveredDirect,
-      ),
-      tracked: tracked,
-    );
-    expect(direct.failed, isFalse);
-    expect(direct.body, contains('0549017820'));
-    expect(direct.body, contains('accepted'));
+  testWidgets('PendingTopupScreen hands the sender Home after five seconds', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    final fallback = describeSettledTopup(
-      const TopupOrderStatus(
-        topupOrderId: 'TXN-1',
-        state: TopupState.deliveredLidaValue,
-        decision: RecipientDecision(
-          decisionId: 'D-1',
-          topupOrderId: 'TXN-1',
-          status: DecisionStatus.resolved,
-          resolvedSource: 'TIMEOUT',
+    final pending = PendingTopup(
+      topupOrderId: 'TXN-MWL9J79K-4B7EEC1F',
+      decisionId: 'DEC-1',
+      expiresAt: DateTime.now().add(const Duration(minutes: 3)),
+    );
+
+    var minimised = 0;
+    var wentHome = 0;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          topupStatusTrackerProvider.overrideWith(
+            (ref, id) => Stream.value(
+              TopupOrderStatus(
+                topupOrderId: id,
+                state: TopupState.awaitingDecision,
+                serviceType: 'AIRTIME',
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: PendingTopupScreen(
+            pending: pending,
+            amountLabel: 'GH₵1.00',
+            recipientLabel: '0244588584',
+            serviceLabel: 'airtime',
+            icon: Icons.call_rounded,
+            onDone: () => wentHome++,
+            onMinimize: () => minimised++,
+          ),
         ),
       ),
-      tracked: tracked,
     );
-    expect(fallback.failed, isFalse);
-    expect(fallback.body, contains('0549017820'));
-    expect(fallback.body, contains('Lida Value wallet'));
+    await tester.pump();
+
+    // Announced before it happens, so the hand-off never reads as a glitch.
+    expect(find.textContaining('Taking you Home in 5s'), findsOneWidget);
+    expect(find.text('Stay'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.textContaining('Taking you Home in 2s'), findsOneWidget);
+    expect(minimised, 0);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(minimised, 1);
+    // Still no cancellation — leaving is not finishing.
+    expect(wentHome, 0);
+
+    await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('the sender can stay instead of being handed off', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final pending = PendingTopup(
+      topupOrderId: 'TXN-MWL9J79K-4B7EEC1F',
+      decisionId: 'DEC-1',
+      expiresAt: DateTime.now().add(const Duration(minutes: 3)),
+    );
+
+    var minimised = 0;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          topupStatusTrackerProvider.overrideWith(
+            (ref, id) => Stream.value(
+              TopupOrderStatus(
+                topupOrderId: id,
+                state: TopupState.awaitingDecision,
+                serviceType: 'AIRTIME',
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: PendingTopupScreen(
+            pending: pending,
+            amountLabel: 'GH₵1.00',
+            recipientLabel: '0244588584',
+            serviceLabel: 'airtime',
+            icon: Icons.call_rounded,
+            onDone: () {},
+            onMinimize: () => minimised++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Stay'));
+    await tester.pump();
+
+    expect(find.textContaining('Taking you Home in'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 8));
+    expect(minimised, 0);
+  });
+
+  testWidgets('the Home card closes itself once the window elapses', (
+    tester,
+  ) async {
+    final closed = TopupOrderStatus(
+      topupOrderId: 'TXN-CARD-1',
+      state: TopupState.awaitingDecision,
+      serviceType: 'AIRTIME',
+      recipientPhone: '0244588584',
+      amount: 1,
+      decision: RecipientDecision(
+        decisionId: 'DEC-9',
+        topupOrderId: 'TXN-CARD-1',
+        status: DecisionStatus.pending,
+        expiresAt: DateTime.now().subtract(const Duration(seconds: 1)),
+        amount: 1,
+        currency: 'GHS',
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          pendingRecipientTopupsProvider.overrideWith(
+            (ref) => Stream.value(<TopupOrderStatus>[closed]),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: const Scaffold(body: PendingTopupsCard()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Waiting for 0244588584'), findsOneWidget);
+    expect(find.text('settling'), findsOneWidget);
+    expect(find.textContaining('finishing in the background'), findsOneWidget);
+
+    // Drained in step with its own clock, then gone — the row does not wait
+    // on the 4s status poll to report the settlement.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Waiting for 0244588584'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Waiting for 0244588584'), findsNothing);
+  });
+
+  test(
+    'describeSettledTopup formats direct acceptance and Lida Value fallback',
+    () {
+      const tracked = TrackedPendingTopup(
+        topupOrderId: 'TXN-1',
+        recipient: '0549017820',
+        serviceLabel: 'data bundle',
+      );
+      final direct = describeSettledTopup(
+        const TopupOrderStatus(
+          topupOrderId: 'TXN-1',
+          state: TopupState.deliveredDirect,
+        ),
+        tracked: tracked,
+      );
+      expect(direct.failed, isFalse);
+      expect(direct.body, contains('0549017820'));
+      expect(direct.body, contains('accepted'));
+
+      final fallback = describeSettledTopup(
+        const TopupOrderStatus(
+          topupOrderId: 'TXN-1',
+          state: TopupState.deliveredLidaValue,
+          decision: RecipientDecision(
+            decisionId: 'D-1',
+            topupOrderId: 'TXN-1',
+            status: DecisionStatus.resolved,
+            resolvedSource: 'TIMEOUT',
+          ),
+        ),
+        tracked: tracked,
+      );
+      expect(fallback.failed, isFalse);
+      expect(fallback.body, contains('0549017820'));
+      expect(fallback.body, contains('Lida Value wallet'));
+    },
+  );
 }

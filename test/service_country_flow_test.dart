@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/features/services/data/mock_services_repository.dart';
 import 'package:lidapay_app/features/services/data/service_models.dart';
@@ -46,7 +46,12 @@ Future<void> _openService(WidgetTester tester, String title) async {
 
 /// Picks a destination from the country step by filtering the search box —
 /// the live list is long, so a bare tap can land off-screen.
+///
+/// The merged catalogue resolves after the mock's latency; typing before it
+/// lands filters the static list only, so a live-only country (Togo) has no
+/// tile to tap until the clock has advanced past that latency.
 Future<void> _pickCountry(WidgetTester tester, String name) async {
+  await _settleLatency(tester);
   await tester.enterText(find.byType(TextField).first, name);
   await tester.pumpAndSettle(const Duration(milliseconds: 100));
   await tester.tap(find.text(name).last);
@@ -304,5 +309,29 @@ void main() {
     expect(find.text('Auto Detect'), findsWidgets);
     expect(find.text('Telecel'), findsWidgets);
     expect(find.text('AirtelTigo'), findsWidgets);
+  });
+
+  testWidgets('airtime: a query with no match explains itself and clears', (
+    tester,
+  ) async {
+    await _login(tester);
+    await _openTab(tester, 'Services');
+    await tester.tap(find.text('Buy Airtime'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await _settleLatency(tester);
+
+    // A query the merged catalogue cannot satisfy must not leave the step
+    // looking empty and broken.
+    await tester.enterText(find.byType(TextField).first, 'Atlantis');
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    expect(find.textContaining('No destination matches'), findsOneWidget);
+    expect(find.text('Clear search'), findsOneWidget);
+
+    await tester.tap(find.text('Clear search'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    expect(find.textContaining('No destination matches'), findsNothing);
+    expect(find.text('Ghana'), findsWidgets);
   });
 }

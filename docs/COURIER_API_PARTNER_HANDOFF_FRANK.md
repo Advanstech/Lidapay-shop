@@ -21,6 +21,7 @@ The integration between **Frank's Courier System** and **LidaPay** is two-way an
 
 3. **Send Status Updates (`POST /api/v1/courier/jobs/{orderNumber}/events`)**  
    As the parcel moves, Frank's server posts status milestones in order:
+   - `driver_assigned` *(send the rider's `driver` object here — see Step 2b)*
    - `picked_up` *(required first — marks the order as `shipped` in LidaPay)*
    - `out_for_delivery`
    - `delivered` *(or `delivery_exception` / `failed_delivery` if there is an issue)*
@@ -324,6 +325,33 @@ Once Frank's system creates an internal booking for a paid order, call `/accept`
 
 ---
 
+### Step 2b: Assign the Rider (`POST`)
+
+The LidaPay app shows a rider card (name, masked phone, vehicle) on the customer's tracking screen. That card is populated **only** from a `driver_assigned` event whose body carries a `driver` object — sending the rider inside the `/accept` body has no effect. Send it as soon as the rider is known, before `picked_up`; it is safe to resend if the rider changes.
+
+#### In Postman:
+- **Method:** `POST`
+- **URL:** `{{baseUrl}}/api/v1/courier/jobs/{{orderNumber}}/events`
+- **Body tab (`raw` -> `JSON`):**
+```json
+{"status":"driver_assigned","occurredAt":"2026-11-05T11:55:00.000Z","driver":{"name":"King Nabla","phone":"0548953201","vehicle":{"type":"Motorbike","make":"Haojue","model":"HJ125","color":"Blue"}}}
+```
+- `driver.name`, `driver.phone` and `driver.vehicle.type` are what the app renders; `vehicle.make` / `model` / `color` are optional extras shown when present.
+- LidaPay masks the phone before it reaches the customer (`0548953201` arrives as `***-***-3201`); send the real number, never a pre-masked one.
+- Keep `driver` on **every** `driver_assigned` event — the last one received wins.
+
+#### Expected Response:
+```json
+{
+  "accepted": true,
+  "orderNumber": "LPS261105000001",
+  "eventId": "frank-event-test-0000",
+  "status": "driver_assigned"
+}
+```
+
+---
+
 ### Step 3: Report Parcel Picked Up (`POST`)
 
 **Important:** You **must** send `status: "picked_up"` before sending `out_for_delivery`, `delivered`, or driver GPS coordinates. Reporting `picked_up` moves the LidaPay order status to `shipped`.
@@ -352,7 +380,9 @@ Once Frank's system creates an internal booking for a paid order, call `/accept`
 ### Step 4: Report Out for Delivery (`POST`)
 
 Supported status values for `/events` are:
-`packed`, `picked_up`, `out_for_delivery`, `delivered`, `delivery_exception`, `failed_delivery`
+`driver_assigned`, `packed`, `picked_up`, `out_for_delivery`, `delivered`, `delivery_exception`, `failed_delivery`
+
+*(`order_placed`, `payment_confirmed` and `courier_accepted` are written by LidaPay itself — do not post them.)*
 
 #### In Postman:
 - **Method:** `POST`

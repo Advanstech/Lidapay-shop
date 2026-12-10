@@ -84,6 +84,40 @@ For VS Code, add to `.vscode/launch.json` args:
    "updated Xs ago" freshness label. If you see the coordinates fallback
    instead, one of the three key locations above is missing.
 
+### Blank basemap: the marker renders but the map is white
+
+A pin sitting on a white map with only the Google watermark is **not** a
+missing key or a plugin/Impeller problem — it means the Cloud project behind
+the key has no active billing (or the SDK API is not enabled for it). The
+app already has the key in all three places, the native SDK logs its version,
+and every request returns HTTP 200 with an empty protobuf; the tile cache
+under `Library/Caches/<bundle-id>.GMSCacheStorage/GMSCacheStorage-Tiles/`
+stays at zero tiles.
+
+Confirm from the host in one step before rebuilding anything:
+
+```bash
+KEY=$(grep GOOGLE_MAPS_API_KEY ios/Flutter/Local.xcconfig | cut -d= -f2 | tr -d ' ')
+curl -s "https://maps.googleapis.com/maps/api/geocode/json?address=Accra&key=$KEY"
+```
+
+- `You must enable Billing on the Google Cloud Project` → card/billing task.
+- `This API is not activated on your API project` → enable **Maps SDK for
+iOS** / **Maps SDK for Android** (and **Routes API** for the backend).
+
+Once both are cleared, re-run the same build — no code change is needed. The
+tracking card already degrades sanely meanwhile: rider card, masked phone,
+pin coordinates and the "Live · updated Xs ago" poll keep working.
+
+## Current provisioning state
+
+- Key present in `ios/Flutter/Local.xcconfig`, `android/local.properties` and
+  passed as `--dart-define` (verified 10 Dec 2026 on iPhone 17 Pro, iOS 26.4).
+- Cloud billing is being paid for on a Visa card, so tiles stay blank until
+  that lands; treat the basemap as **pending**, not broken.
+- One shared key serves both platforms, which cannot carry both an Android and
+  an iOS application restriction — split into per-platform keys before release.
+
 ## CI / release builds
 
 Store the key as a CI secret and inject it three ways:
