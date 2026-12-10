@@ -18,7 +18,7 @@ class AppConstants {
   /// profile comes from `PackageInfo` (see `DeviceIdentityLoader`). Keep this
   /// in step with `pubspec.yaml` for the cases where the platform probe
   /// fails.
-  static const String appVersion = '1.1.3';
+  static const String appVersion = '1.1.4';
 
   /// Gateway domains the payment checkout page may be opened on. Empty
   /// means any well-formed public HTTPS page (see `isLaunchableCheckoutUrl`).
