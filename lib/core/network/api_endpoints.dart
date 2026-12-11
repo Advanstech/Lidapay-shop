@@ -131,6 +131,10 @@ class ApiEndpoints {
       '/api/v1/shop/orders/$id/tracking';
   static String shopOrderCancel(String id) => '/api/v1/shop/orders/$id/cancel';
 
+  /// Sends a receipt email to the customer for a completed shop order.
+  static String shopOrderSendReceipt(String id) =>
+      '/api/v1/shop/orders/$id/send-receipt';
+
   static const String notifications = '/api/v1/notifications';
   static String notification(String id) => '/api/v1/notifications/$id';
   static const String deviceToken = '/api/v1/notifications/device-token';

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,11 +13,14 @@ import '../../../core/widgets/feedback_views.dart';
 import '../../../core/widgets/product_image.dart';
 import '../../../core/widgets/skeleton.dart';
 import '../../../core/widgets/surface_card.dart';
+import '../../auth/data/auth_models.dart';
 import '../../auth/providers.dart';
+import '../../payments/data/payment_models.dart';
 import '../../payments/data/pending_payment.dart';
 import '../../payments/providers.dart';
 import '../../payments/widgets/payment_awaiting_panel.dart';
 import '../../payments/widgets/payment_method_selector.dart';
+import '../../payments/widgets/payment_status_sheet.dart';
 import '../data/shop_models.dart';
 import '../providers.dart';
 import '../widgets/shipping_address_sheet.dart';
@@ -72,6 +77,11 @@ class _CartScreenState extends ConsumerState<CartScreen>
     );
     if (!mounted || address == null) return;
 
+    // Remember the drop-off on the profile so the next checkout prefills it
+    // and the Profile tab shows where this customer receives orders. Fired
+    // without awaiting — a profile write must never delay the purchase.
+    unawaited(_saveAddressToProfile(user, address));
+
     // Quote before ordering: checkout creates the order and clears the cart,
     // so the destination-priced total must be confirmed beforehand.
     setState(() => _quoting = true);
@@ -126,51 +136,139 @@ class _CartScreenState extends ConsumerState<CartScreen>
       '${cartData.itemCount} ${cartData.itemCount == 1 ? 'item' : 'items'}',
       if (fee > 0) 'Delivery ${Formatters.currency(fee)}',
     ];
+    await _runPaymentFlow(order, summaryParts.join(' · '), user);
+  }
+
+  /// Method sheet → live status sheet. The status sheet owns the whole
+  /// prompt → approval → receipt (or failure) window, so the customer never
+  /// taps "Send Prompt" into silence.
+  Future<void> _runPaymentFlow(
+    ShopOrder order,
+    String summary,
+    UserProfile? user, {
+    PaymentMethod initialMethod = PaymentMethod.mobileMoney,
+  }) async {
     final choice = await showPaymentMethodSheet(
       context: context,
       amountLabel: Formatters.currency(order.total),
-      orderSummary: summaryParts.join(' · '),
+      orderSummary: summary,
       registeredNumber: user?.contactPhone ?? '',
-      showMobileMoney: false,
+      showMobileMoney: true,
+      initialMethod: initialMethod,
     );
-    if (!mounted || choice == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Order ${order.reference} was placed — complete payment from My Orders.',
+    if (!mounted) return;
+    if (choice == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Order ${order.reference} was placed — complete payment from My '
+            'Orders any time.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final notifier = ref.read(paymentSessionProvider.notifier);
+    final outcome = await showPaymentStatusSheet(
+      context: context,
+      amountLabel: Formatters.currency(order.total),
+      orderNumber: order.reference,
+      orderSummary: summary,
+      initialMethod: choice.method,
+      start: () => notifier.beginPayment(
+        PendingPayment.shopOrder(
+          reference: newPaymentReference(),
+          clientReference: newClientReference(),
+          orderId: order.id,
+          orderNumber: order.reference,
+          total: order.total,
+          currency: order.currency,
+        ),
+        method: choice.method,
+        momoNumber: choice.momoNumber,
+      ),
+    );
+    if (!mounted) return;
+
+    final phase = ref.read(paymentSessionProvider).phase;
+    if (phase == PaymentPhase.completed) {
+      final paid = _pendingOrder ?? order;
+      _pendingOrder = null;
+      notifier.reset();
+      ref.invalidate(userOrdersProvider);
+      ref.invalidate(ordersControllerProvider);
+      if (outcome == PaymentFlowOutcome.viewOrder) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CheckoutSuccessScreen(
+              order: paid,
+              deliveryAddress: _pendingAddress,
             ),
           ),
         );
       }
       return;
     }
-
-    final launched = await ref
-        .read(paymentSessionProvider.notifier)
-        .beginPayment(
-          PendingPayment.shopOrder(
-            reference: newPaymentReference(),
-            clientReference: newClientReference(),
-            orderId: order.id,
-            orderNumber: order.reference,
-            total: order.total,
-            currency: order.currency,
-          ),
-          method: choice.method,
-          momoNumber: choice.momoNumber,
-        );
-    if (!launched && mounted) {
-      final message = ref.read(paymentSessionProvider).message;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            message ??
-                'Order ${order.reference} was created but payment could not '
-                    'be started — retry from your orders.',
-          ),
-        ),
+    if (outcome == PaymentFlowOutcome.tryCard) {
+      await _runPaymentFlow(
+        order,
+        summary,
+        user,
+        initialMethod: PaymentMethod.card,
       );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Order ${order.reference} is placed — finish payment any time from '
+          'My Orders.',
+        ),
+      ),
+    );
+  }
+
+  /// Copies the confirmed drop-off onto the user profile (`PUT
+  /// /users/profile/update`). Only destination fields are written: the
+  /// recipient typed on the sheet may not be the account holder, so the
+  /// saved name and phone stay untouched.
+  Future<void> _saveAddressToProfile(
+    UserProfile? user,
+    ShippingAddress address,
+  ) async {
+    if (user == null) return;
+    final unchanged =
+        address.addressLine1 == user.street &&
+        address.city == user.city &&
+        address.region == user.region &&
+        address.country == user.country &&
+        (address.postalCode.isEmpty ||
+            address.postalCode == user.digitalAddress) &&
+        address.latitude == user.latitude &&
+        address.longitude == user.longitude;
+    if (unchanged) return;
+    try {
+      await ref
+          .read(authSessionProvider.notifier)
+          .updateProfile(
+            ProfileUpdateRequest(
+              firstName: user.firstName,
+              lastName: user.lastName,
+              email: user.email,
+              phoneNumber: user.phoneNumber,
+              street: address.addressLine1,
+              city: address.city,
+              region: address.region,
+              country: address.country,
+              digitalAddress: address.postalCode,
+              latitude: address.latitude,
+              longitude: address.longitude,
+            ),
+          );
+    } catch (_) {
+      // Offline or a backend that ignores address fields — the address still
+      // travels with this order, and the cart keeps its in-memory copy.
     }
   }
 
@@ -375,15 +473,19 @@ class _CartScreenState extends ConsumerState<CartScreen>
                               color: Theme.of(context).dividerColor,
                             ),
                             const SizedBox(height: 12),
+                            // Labelled "Items total" on purpose: the delivery
+                            // fee is priced by the server after the address and
+                            // pin are known, so this figure is not the final
+                            // payable amount.
                             _SummaryRow(
-                              label: 'Total',
+                              label: 'Items total',
                               value: Formatters.currency(cartData.total),
                               emphasized: true,
                             ),
                             const SizedBox(height: 16),
                             AppButton(
                               label:
-                                  'Pay · ${Formatters.currency(cartData.total)}',
+                                  'Checkout · ${Formatters.currency(cartData.total)}',
                               icon: const Icon(
                                 Icons.lock_outline_rounded,
                                 color: Colors.white,

@@ -1,10 +1,14 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_endpoints.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../dashboard/data/dashboard_models.dart';
+import 'receipt_builder.dart';
 
 /// Opens the full-height transaction receipt used by both the dashboard
 /// Recent activity feed and the Activity tab.
@@ -128,7 +132,10 @@ class TransactionDetailsSheet extends StatelessWidget {
                       IconButton(
                         onPressed: () {
                           Share.share(
-                            'Lidapay Receipt · $typeLabel · $amountFormatted · Ref: ${transaction.reference}',
+                            ReceiptBuilder.build(
+                              transaction,
+                              userPhone: userPhone,
+                            ),
                           );
                         },
                         icon: const Icon(
@@ -431,6 +438,25 @@ class TransactionDetailsSheet extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // ── Order items card (shop orders only) ──
+                    if (transaction.items != null &&
+                        transaction.items!.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      _ItemsCard(
+                        items: transaction.items!,
+                        currency: transaction.currency,
+                        isDark: isDark,
+                        cardBg: cardBg,
+                      ),
+                    ],
+                    // ── Share / Email action buttons ──
+                    const SizedBox(height: 16),
+                    _ActionBar(
+                      transaction: transaction,
+                      userPhone: userPhone,
+                      isDark: isDark,
+                      cardBg: cardBg,
+                    ),
                   ],
                 ),
               ),
@@ -486,6 +512,326 @@ class _JourneyInfoBox extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Displays the line items from a shop order with quantities, prices, and
+/// a subtotal row at the bottom.
+class _ItemsCard extends StatelessWidget {
+  const _ItemsCard({
+    required this.items,
+    required this.currency,
+    required this.isDark,
+    required this.cardBg,
+  });
+
+  final List<TransactionItem> items;
+  final String currency;
+  final bool isDark;
+  final Color cardBg;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final subtotal = items.fold<double>(0, (s, i) => s + i.lineTotal);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          if (!isDark)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Order Items',
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w800,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 16),
+          for (int i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Divider(
+                  height: 1,
+                  color: scheme.onSurface.withValues(alpha: 0.08),
+                ),
+              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        items[i].name,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${items[i].quantity} × ${Formatters.money(items[i].price, currency)}',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  Formatters.money(items[i].lineTotal, currency),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Divider(height: 1, color: scheme.onSurface.withValues(alpha: 0.12)),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Subtotal',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              Text(
+                Formatters.money(subtotal, currency),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Share Receipt" and "Send to Email" action buttons. The email button is
+/// only enabled for completed shop orders where we have an order id to
+/// address the backend endpoint.
+class _ActionBar extends StatefulWidget {
+  const _ActionBar({
+    required this.transaction,
+    required this.userPhone,
+    required this.isDark,
+    required this.cardBg,
+  });
+
+  final Transaction transaction;
+  final String userPhone;
+  final bool isDark;
+  final Color cardBg;
+
+  @override
+  State<_ActionBar> createState() => _ActionBarState();
+}
+
+class _ActionBarState extends State<_ActionBar> {
+  bool _sending = false;
+  String? _emailResult; // 'sent' | 'error'
+
+  Future<void> _sendEmail() async {
+    final orderId = widget.transaction.shopOrderMetadata != null
+        ? (widget.transaction.shopOrderMetadata!['_id'] ??
+                  widget.transaction.shopOrderMetadata!['id'])
+              ?.toString()
+        : widget.transaction.id;
+    if (orderId == null || orderId.isEmpty) return;
+
+    setState(() {
+      _sending = true;
+      _emailResult = null;
+    });
+    try {
+      final api = ProviderScope.containerOf(context).read(apiClientProvider);
+      await api.postRaw(ApiEndpoints.shopOrderSendReceipt(orderId));
+      if (mounted) setState(() => _emailResult = 'sent');
+    } catch (_) {
+      if (mounted) setState(() => _emailResult = 'error');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isShopOrder = widget.transaction.type == TransactionType.shopOrder;
+    final isCompleted = widget.transaction.status == TransactionStatus.success;
+    final canEmail = isShopOrder && isCompleted;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: widget.cardBg,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          if (!widget.isDark)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Actions',
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w800,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _ActionBtn(
+                  icon: Icons.share_rounded,
+                  label: 'Share Receipt',
+                  scheme: scheme,
+                  onTap: () => Share.share(
+                    ReceiptBuilder.build(
+                      widget.transaction,
+                      userPhone: widget.userPhone,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _ActionBtn(
+                  icon: _sending
+                      ? Icons.hourglass_top_rounded
+                      : Icons.email_outlined,
+                  label: _emailResult == 'sent'
+                      ? 'Sent!'
+                      : _emailResult == 'error'
+                      ? 'Retry Email'
+                      : 'Send to Email',
+                  scheme: scheme,
+                  enabled: canEmail && !_sending,
+                  disabledHint: !canEmail
+                      ? 'Only for completed shop orders'
+                      : null,
+                  onTap: _sending ? null : _sendEmail,
+                ),
+              ),
+            ],
+          ),
+          if (_emailResult == 'error') ...[
+            const SizedBox(height: 10),
+            Text(
+              'Could not send the receipt email. Please try again.',
+              style: TextStyle(fontSize: 12, color: AppColors.error),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionBtn extends StatelessWidget {
+  const _ActionBtn({
+    required this.icon,
+    required this.label,
+    required this.scheme,
+    required this.onTap,
+    this.enabled = true,
+    this.disabledHint,
+  });
+
+  final IconData icon;
+  final String label;
+  final ColorScheme scheme;
+  final VoidCallback? onTap;
+  final bool enabled;
+  final String? disabledHint;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          color: enabled
+              ? AppColors.primary.withValues(alpha: 0.10)
+              : scheme.onSurface.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: enabled
+                ? AppColors.primary.withValues(alpha: 0.25)
+                : scheme.onSurface.withValues(alpha: 0.08),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: enabled
+                  ? AppColors.primary
+                  : scheme.onSurface.withValues(alpha: 0.35),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: enabled
+                      ? AppColors.primary
+                      : scheme.onSurface.withValues(alpha: 0.35),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

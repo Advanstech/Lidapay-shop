@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lidapay_app/app.dart';
+import 'package:lidapay_app/core/location/location_service.dart';
 import 'package:lidapay_app/core/network/token_store.dart';
 import 'package:lidapay_app/core/update/app_update_repository.dart';
 import 'package:lidapay_app/core/update/providers.dart';
@@ -121,15 +122,59 @@ class FakeRecipientChoiceRepository implements RecipientChoiceRepository {
       );
 }
 
+/// Deterministic location for widget tests. The test host has no GPS plugin,
+/// so a real lookup sits on a dead platform channel until its timeout fires —
+/// which both stalls the suite and leaves a timer pending at teardown.
+class FakeLocationService extends LocationService {
+  FakeLocationService([this.fix]);
+
+  /// Fix handed back on every call; null models a denied permission.
+  UserGeoLocation? fix;
+
+  /// Calls served — lets a test assert the lookup is not repeated.
+  int calls = 0;
+  int describeCalls = 0;
+
+  /// Optional confirmed-pin description and forward-geocoding suggestions.
+  UserGeoLocation? description;
+  List<UserGeoLocation> searchResults = const [];
+
+  @override
+  Future<UserGeoLocation?> getCurrentLocation({
+    bool promptPermission = true,
+    Duration timeout = const Duration(seconds: 20),
+    bool allowCached = true,
+  }) async {
+    calls++;
+    return fix;
+  }
+
+  @override
+  Future<UserGeoLocation> describeLocation(
+    double latitude,
+    double longitude,
+  ) async {
+    describeCalls++;
+    return description ??
+        UserGeoLocation(latitude: latitude, longitude: longitude);
+  }
+
+  @override
+  Future<List<UserGeoLocation>> searchPlaces(String query) async =>
+      searchResults;
+}
+
 /// Pumps the full app backed by the mock repositories. Call
 /// `SharedPreferences.setMockInitialValues` first — production wiring hits
 /// the live API, which tests must never touch.
 ///
 /// [services] lets a test swap in a variant of [MockServicesRepository] to
-/// exercise a specific provider payload or failure mode.
+/// exercise a specific provider payload or failure mode. [location] swaps the
+/// GPS stub for one with a fix, exercising the auto-filled checkout form.
 Future<void> pumpMockApp(
   WidgetTester tester, {
   ServicesRepository? services,
+  LocationService? location,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
@@ -139,6 +184,9 @@ Future<void> pumpMockApp(
         // The update gate must never reach the network from a widget test.
         appUpdateRepositoryProvider.overrideWithValue(
           const NoopAppUpdateRepository(),
+        ),
+        locationServiceProvider.overrideWithValue(
+          location ?? FakeLocationService(),
         ),
         authRepositoryProvider.overrideWithValue(MockAuthRepository()),
         dashboardRepositoryProvider.overrideWithValue(

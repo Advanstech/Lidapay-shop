@@ -30,7 +30,7 @@ void main() {
 
     expect(find.text('My Orders'), findsOneWidget);
     expect(find.textContaining('ORD-'), findsWidgets);
-    expect(find.textContaining('GHS'), findsWidgets);
+    expect(find.textContaining('GH₵'), findsWidgets);
   });
 
   testWidgets('Tapping Track Order opens live tracking timeline sheet', (
@@ -66,6 +66,37 @@ void main() {
     expect(find.textContaining('King Nabla'), findsOneWidget);
     // The delivered row carries the handover confirmation.
     expect(find.textContaining('Delivered to Ama Mensah'), findsOneWidget);
+  });
+
+  testWidgets('Out for Delivery opens the live courier and destination map', (
+    tester,
+  ) async {
+    final repo = MockShopRepository();
+    await tester.pumpWidget(buildTestableScreen(repository: repo));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Track order').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Track delivery on map'), findsOneWidget);
+    expect(find.text('View live map'), findsOneWidget);
+    await tester.ensureVisible(find.text('View live map'));
+    await tester.tap(find.text('View live map'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Live delivery'), findsOneWidget);
+    expect(find.text('LIVE COURIER LOCATION'), findsOneWidget);
+    expect(find.text('Your rider is on the way'), findsOneWidget);
+    expect(find.textContaining('6 Tanbu Lane, East Legon'), findsOneWidget);
+
+    // Close both routes before draining the tracking poll.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Delivery Tracking'));
+    await tester.drag(find.text('Delivery Tracking'), const Offset(0, 480));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('pulling the tracking drawer down dismisses it', (tester) async {

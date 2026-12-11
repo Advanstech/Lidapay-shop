@@ -1,4 +1,3 @@
-import '../../../core/constants/app_constants.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/network/api_exception.dart';
@@ -180,7 +179,10 @@ class RemoteShopRepository implements ShopRepository {
             if (deliveryDistanceKm != null && deliveryDistanceKm > 0)
               'deliveryDistanceKm': deliveryDistanceKm,
             'paymentMethod': paymentMethod,
-            'redirectUrl': AppConstants.shopCheckoutRedirectUrl,
+            // No `redirectUrl` here: the deployed checkout DTO types it as a
+            // number and rejects the app's deep link with 400 "redirectUrl
+            // must be a number". It is optional, and the hosted payment is
+            // initiated separately with the shop callback URL.
             // Idempotency key for this checkout attempt — the backend
             // returns the same order when the same reference is replayed.
             if (clientReference != null) 'clientReference': clientReference,

@@ -29,7 +29,7 @@ void main() {
 
     await tester.tap(find.text('Open payment methods'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Debit / Credit Card'));
+    await tester.tap(find.text('Card'));
     await tester.pumpAndSettle();
 
     expect(find.text('Local & International'), findsOneWidget);

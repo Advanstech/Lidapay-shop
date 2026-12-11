@@ -148,14 +148,17 @@ class ServiceWizardBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // This bar is the Scaffold's bottomNavigationBar, which sits *behind* the
+    // soft keyboard. Lifting it by the view inset keeps the step's Next/Pay
+    // action reachable while the phone/amount field is focused.
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomPadding = keyboardBottom > safeBottom
+        ? keyboardBottom
+        : safeBottom;
 
     return Container(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        12,
-        20,
-        MediaQuery.paddingOf(context).bottom + 14,
-      ),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, bottomPadding + 14),
       decoration: BoxDecoration(
         color: scheme.surface,
         border: Border(top: BorderSide(color: scheme.outlineVariant)),

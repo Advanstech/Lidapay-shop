@@ -8,6 +8,7 @@ import '../device/device_identity.dart';
 import '../notifications/push_notification_service.dart';
 import 'api_endpoints.dart';
 import 'api_exception.dart';
+import 'connectivity_service.dart';
 import 'token_store.dart';
 
 /// Centralized Dio client against the live backend. Injects the stored
@@ -20,6 +21,7 @@ class ApiClient {
     required this.tokenStore,
     this.deviceIdentity,
     this.deviceTokenProvider,
+    this.onReachable,
   }) : _dio = dio ?? _buildDio(),
        _refreshDio = refreshDio ?? _buildDio() {
     _dio.interceptors.add(
@@ -39,6 +41,9 @@ class ApiClient {
           handler.next(options);
         },
         onResponse: (response, handler) {
+          // The host answered: hard proof the device is online, whatever the
+          // connectivity plugin claims.
+          onReachable?.call();
           if (kDebugMode) {
             debugPrint(
               '✅ API RESPONSE[${response.statusCode}] => '
@@ -48,6 +53,9 @@ class ApiClient {
           handler.next(response);
         },
         onError: (error, handler) async {
+          // A status code means the request reached the backend and came
+          // back; only a transport failure leaves reachability unproven.
+          if (error.response != null) onReachable?.call();
           if (kDebugMode) {
             debugPrint(
               '❌ API ERROR[${error.response?.statusCode ?? error.type.name}] => '
@@ -118,6 +126,10 @@ class ApiClient {
   final DeviceIdentity? deviceIdentity;
   final String? Function()? deviceTokenProvider;
 
+  /// Fired whenever the backend answers (any status), so the connectivity
+  /// banner can trust real traffic over the OS radio report.
+  final VoidCallback? onReachable;
+
   Future<String?>? _refreshing;
 
   static const _uuid = Uuid();
@@ -130,7 +142,10 @@ class ApiClient {
       connectTimeout: AppConstants.apiConnectTimeout,
       sendTimeout: AppConstants.apiConnectTimeout,
       receiveTimeout: AppConstants.apiTimeout,
-      headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
     ),
   );
 
@@ -237,10 +252,10 @@ class ApiClient {
       final data = raw['data'] is Map
           ? Map<String, dynamic>.from(raw['data'] as Map)
           : raw;
-      final access =
-          (data['access_token'] ?? data['accessToken'] ?? '').toString();
-      final next =
-          (data['refresh_token'] ?? data['refreshToken'] ?? '').toString();
+      final access = (data['access_token'] ?? data['accessToken'] ?? '')
+          .toString();
+      final next = (data['refresh_token'] ?? data['refreshToken'] ?? '')
+          .toString();
       if (access.isEmpty) {
         await tokenStore.clear(clearBiometric: true);
         return null;
@@ -271,5 +286,6 @@ final apiClientProvider = Provider<ApiClient>((ref) {
     deviceIdentity: ref.watch(deviceIdentityProvider),
     deviceTokenProvider: () =>
         ref.read(pushNotificationServiceProvider).currentToken,
+    onReachable: () => ref.read(connectivityServiceProvider).reportReachable(),
   );
 });

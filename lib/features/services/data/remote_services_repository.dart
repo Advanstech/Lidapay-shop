@@ -547,11 +547,36 @@ class RemoteServicesRepository implements ServicesRepository {
     final p3 = local.length >= 3 ? local.substring(0, 3) : local;
     final p4 = local.length >= 4 ? local.substring(0, 4) : local;
     if (const {
-      '703', '706', '803', '806', '810', '813', '814', '816', '903', '906', '913', '916',
-    }.contains(p3) || p4 == '7025' || p4 == '7026' || p4 == '704') {
+          '703',
+          '706',
+          '803',
+          '806',
+          '810',
+          '813',
+          '814',
+          '816',
+          '903',
+          '906',
+          '913',
+          '916',
+        }.contains(p3) ||
+        p4 == '7025' ||
+        p4 == '7026' ||
+        p4 == '704') {
       return (341, 'MTN Nigeria');
     }
-    if (const {'701', '708', '802', '808', '812', '901', '902', '904', '907', '912'}.contains(p3)) {
+    if (const {
+      '701',
+      '708',
+      '802',
+      '808',
+      '812',
+      '901',
+      '902',
+      '904',
+      '907',
+      '912',
+    }.contains(p3)) {
       return (342, 'Airtel Nigeria');
     }
     if (const {'705', '805', '807', '811', '815', '905', '915'}.contains(p3)) {
@@ -1065,7 +1090,9 @@ class RemoteServicesRepository implements ServicesRepository {
     final networkLabel = GhanaNetworks.nameForCode(networkId);
     return _receipt(
       raw,
-      title: saveToLidaValue ? 'Airtime saved to Lida Value' : 'Airtime credited',
+      title: saveToLidaValue
+          ? 'Airtime saved to Lida Value'
+          : 'Airtime credited',
       amount: amount,
       prefix: 'AIR',
       fallbackMessage: 'Airtime credited to $recipient.',
@@ -1201,7 +1228,8 @@ class RemoteServicesRepository implements ServicesRepository {
       title: 'Data bundle credited',
       amount: amount,
       prefix: 'DAT',
-      fallbackMessage: '$currency ${amount.toStringAsFixed(2)} data bundle credited to $msisdn.',
+      fallbackMessage:
+          '$currency ${amount.toStringAsFixed(2)} data bundle credited to $msisdn.',
       recipientNumber: msisdn,
       networkName: resolvedName,
       currency: currency,
@@ -1278,7 +1306,8 @@ class RemoteServicesRepository implements ServicesRepository {
       title: 'Global airtime credited',
       amount: amount,
       prefix: 'RLD',
-      fallbackMessage: '$currency ${amount.toStringAsFixed(2)} airtime credited to $msisdn.',
+      fallbackMessage:
+          '$currency ${amount.toStringAsFixed(2)} airtime credited to $msisdn.',
       recipientNumber: msisdn,
       networkName: resolvedOperatorName,
       currency: currency,
@@ -1506,13 +1535,17 @@ class RemoteServicesRepository implements ServicesRepository {
       'totalItems',
       'count',
     ])?.round();
-    final totalPages = numberField(meta, const ['totalPages', 'pages'])?.round();
+    final totalPages = numberField(meta, const [
+      'totalPages',
+      'pages',
+    ])?.round();
     final hasNextFlag = meta.containsKey('hasNextPage')
         ? meta['hasNextPage'] == true
         : meta.containsKey('hasMore')
         ? meta['hasMore'] == true
         : null;
-    final hasMore = hasNextFlag ??
+    final hasMore =
+        hasNextFlag ??
         (totalPages != null
             ? page < totalPages
             : total != null
@@ -1551,7 +1584,11 @@ class RemoteServicesRepository implements ServicesRepository {
       return null;
     }
     final pool = payloadPool(asMap(raw));
-    final balance = numberField(pool, const ['balance', 'points', 'totalPoints']);
+    final balance = numberField(pool, const [
+      'balance',
+      'points',
+      'totalPoints',
+    ]);
     if (balance == null) return null;
     final redeemable = numberField(pool, const [
       'redeemableValue',
@@ -1601,36 +1638,49 @@ class RemoteServicesRepository implements ServicesRepository {
 
   @override
   Future<InviteOverview> getInviteOverview() async {
-    // Stats + points are independent; the generate call is the fallback
-    // when the user has no links yet.
-    final statsAndPoints = await Future.wait<Object?>([
-      _api.getRaw(ApiEndpoints.invitationLinkStats),
-      _api.getRaw(ApiEndpoints.points),
-    ]);
-    final statsPool = payloadPool(asMap(statsAndPoints[0]));
+    // Each source is independent — a dead stats or points endpoint must not
+    // blank the whole screen. We fall back to sensible defaults per field.
+    Object? statsRaw;
+    try {
+      statsRaw = await _api.getRaw(ApiEndpoints.invitationLinkStats);
+    } on ApiException {
+      statsRaw = null;
+    }
+    Object? pointsRaw;
+    try {
+      pointsRaw = await _api.getRaw(ApiEndpoints.points);
+    } on ApiException {
+      pointsRaw = null;
+    }
+
+    final statsPool = statsRaw != null
+        ? payloadPool(asMap(statsRaw))
+        : <String, dynamic>{};
     final links = rowsOf(
       statsPool['invitationLinks'] is List
           ? statsPool['invitationLinks']
-          : (statsAndPoints[0] is List
-                ? statsAndPoints[0]
-                : const <dynamic>[]),
+          : (statsRaw is List ? statsRaw : const <dynamic>[]),
     ).map(InvitationLink.fromJson).toList();
 
     String link = links.isEmpty ? '' : links.first.link;
     if (link.isEmpty) {
-      final raw = await _api.getRaw(ApiEndpoints.invitationLinkGenerate);
-      link = stringField(payloadPool(asMap(raw)), const [
-        'invitationLink',
-        'link',
-        'url',
-      ]) ?? '';
-      if (link.isEmpty && raw is String) link = raw;
+      try {
+        final raw = await _api.getRaw(ApiEndpoints.invitationLinkGenerate);
+        link =
+            stringField(payloadPool(asMap(raw)), const [
+              'invitationLink',
+              'link',
+              'url',
+            ]) ??
+            '';
+        if (link.isEmpty && raw is String) link = raw;
+      } on ApiException {
+        // No link generated yet — the card will show the empty state.
+      }
     }
 
-    // GET /users/points answers a bare number, but tolerate wrapped
-    // shapes too.
+    // GET /users/points answers a bare number, but tolerate wrapped shapes too.
     var userPoints = 0.0;
-    final pointsRaw = statsAndPoints[1];
     if (pointsRaw is num) {
       userPoints = pointsRaw.toDouble();
     } else if (pointsRaw is Map) {
@@ -1811,11 +1861,10 @@ class RemoteServicesRepository implements ServicesRepository {
       try {
         return await call(path);
       } on ApiException catch (e) {
-        if (e.statusCode == 404) {
-          last = e;
-          continue;
-        }
-        rethrow;
+        // Try the next path variant — the backend may only expose one of the
+        // two spellings (lidapoints vs lidapoint).
+        last = e;
+        continue;
       }
     }
     throw last ??
@@ -1992,7 +2041,8 @@ class RemoteServicesRepository implements ServicesRepository {
       bundleName:
           stringField(pool, const ['bundleName', 'planName', 'dataPlan']) ??
           bundleName,
-      currency: stringField(pool, const ['currency', 'currencyCode']) ?? currency,
+      currency:
+          stringField(pool, const ['currency', 'currencyCode']) ?? currency,
       serviceType: serviceType,
     );
   }
@@ -2033,9 +2083,7 @@ class RemoteServicesRepository implements ServicesRepository {
       'INVALID',
     ];
     if (failureTokens.any(statusText.contains)) {
-      throw ApiException(
-        serverMessage ?? 'Delivery failed ($statusText).',
-      );
+      throw ApiException(serverMessage ?? 'Delivery failed ($statusText).');
     }
 
     final rawCode = stringField(pool, const [

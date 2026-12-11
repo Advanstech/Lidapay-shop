@@ -137,8 +137,8 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
     this._currentUser, {
     int queryAttempts = 8,
     Duration queryDelay = const Duration(seconds: 4),
-    int gtPayPollAttempts = 4,
-    Duration gtPayPollDelay = const Duration(seconds: 2),
+    int gtPayPollAttempts = 15,
+    Duration gtPayPollDelay = const Duration(seconds: 4),
     Duration gtPayExpireAfter = const Duration(minutes: 5),
   }) : _queryAttempts = queryAttempts,
        _queryDelay = queryDelay,
@@ -334,7 +334,8 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
             phase: PaymentPhase.awaitingCallback,
             pending: pending,
             providerStatus: result.status,
-            message: result.message ??
+            message:
+                result.message ??
                 'The network reported the payment did not go through. If '
                     'you already approved the prompt, check again — or '
                     'send a new prompt.',
@@ -582,8 +583,7 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
         state = PaymentSessionState(
           phase: PaymentPhase.failed,
           pending: pending,
-          message:
-              'This payment cannot be verified — no reference was saved.',
+          message: 'This payment cannot be verified — no reference was saved.',
         );
       }
       return;

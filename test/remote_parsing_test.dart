@@ -1013,7 +1013,9 @@ void main() {
     expect(request.path, '/api/v1/shop/checkout');
     final body = request.data as Map<String, dynamic>;
     expect(body['paymentMethod'], 'momo');
-    expect(body['redirectUrl'], 'lidapay://shop/checkout/callback');
+    // The deployed checkout DTO types redirectUrl as a number and 400s the
+    // app's deep link, so checkout must not send it at all.
+    expect(body.containsKey('redirectUrl'), isFalse);
     final address = body['shippingAddress'] as Map<String, dynamic>;
     expect(address['fullName'], 'Kofi Mensah');
     expect(address['addressLine1'], '12 Osu Avenue');

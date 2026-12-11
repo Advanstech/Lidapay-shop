@@ -83,7 +83,7 @@ void main() {
     expect(find.text('My Cart'), findsOneWidget);
     expect(find.text('Nova X5 Smartphone'), findsOneWidget);
 
-    await tester.tap(find.textContaining('Pay ·'));
+    await tester.tap(find.textContaining('Checkout ·'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
     // The contract requires a complete delivery address before checkout —
@@ -94,11 +94,12 @@ void main() {
     await tester.enterText(addressFields.at(4), 'Accra');
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
-    // The checkout contract requires a delivery pin — without a Maps key
-    // the picker falls back to manual coordinate entry.
-    await tester.ensureVisible(find.text('Delivery pin on map'));
+    // Location is resolved automatically; the pin itself is optional. The
+    // test host denies location, so the sheet falls back to the map picker,
+    // which without a Maps key offers manual coordinate entry.
+    await tester.ensureVisible(find.text('Delivery pin (optional)'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Delivery pin on map'));
+    await tester.tap(find.text('Delivery pin (optional)'));
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
     final pinFields = find.descendant(
       of: find.byType(DeliveryPinPickerScreen),
@@ -106,9 +107,17 @@ void main() {
     );
     await tester.enterText(pinFields.at(0), '5.6037');
     await tester.enterText(pinFields.at(1), '-0.187');
+    await tester.drag(
+      find.descendant(
+        of: find.byType(DeliveryPinPickerScreen),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -320),
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.tap(find.text('Use these coordinates'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Confirm pin'));
+    await tester.tap(find.text('Confirm delivery pin'));
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
 
     // The destination is priced before the order exists — the quote sheet
@@ -123,16 +132,32 @@ void main() {
     await tester.tap(find.textContaining('Place order ·'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
-    // GTPay debitwallet is still on GTBank's test bed, so the shop sheet
-    // offers the ExpressPay card rail only.
-    expect(find.textContaining('Send Prompt'), findsNothing);
+    // The shop offers both rails: GTPay mobile money (selected for the
+    // profile's Ghana number) and the ExpressPay card checkout.
+    expect(find.textContaining('Send Prompt'), findsOneWidget);
+    await tester.tap(find.text('Card').first);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.textContaining('Continue to Card'), findsOneWidget);
     await tester.tap(find.textContaining('Continue to Card'));
-    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    // The live status sheet takes over immediately — it owns the waiting,
+    // success and failure states. Its pulse animation repeats, so pump
+    // frames instead of settling.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      find.textContaining('Finish the payment in the ExpressPay page'),
+      findsOneWidget,
+    );
 
-    // The hosted checkout opened; the awaiting panel's recheck drives the
-    // saved-token verification to completion.
-    await tester.tap(find.textContaining("I've paid"));
+    // The hosted checkout opened; the sheet's recheck drives the saved-token
+    // verification to completion.
+    await tester.tap(find.text("I've paid — check"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Payment confirmed'), findsOneWidget);
+    await tester.tap(find.text('Track your order'));
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
 
     expect(find.text('Payment Confirmed!'), findsOneWidget);

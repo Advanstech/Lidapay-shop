@@ -5,13 +5,32 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/feedback_views.dart';
 import '../../../core/widgets/product_image.dart';
 import '../../../core/widgets/skeleton.dart';
+import '../../auth/providers.dart';
+import '../../payments/data/payment_models.dart';
+import '../../payments/data/pending_payment.dart';
+import '../../payments/providers.dart';
+import '../../payments/widgets/payment_method_selector.dart';
+import '../../payments/widgets/payment_status_sheet.dart';
 import '../data/shop_models.dart';
 import '../providers.dart';
-import '../widgets/driver_location_map.dart';
+import 'live_delivery_map_screen.dart';
+
+/// True while an order still needs money. The backend settles the order's
+/// `paymentStatus` (`pending` → `success`) through the provider callback, so
+/// only a still-pending order with an unsettled payment offers a retry.
+bool _needsPayment(ShopOrder order) =>
+    order.status.toLowerCase() == 'pending' &&
+    !const {'paid', 'success'}.contains(order.paymentStatus.toLowerCase());
+
+/// Order rows carry the ISO code (`GHS`); every wallet screen in the app shows
+/// the cedi sign, so receipts and the checkout sheet must agree.
+String _amount(String currency, double value) =>
+    Formatters.money(value, currency);
 
 void _openOrderDetailSheet(
   BuildContext context,
@@ -37,6 +56,87 @@ void _openOrderDetailSheet(
           _OrderDetailSheet(order: order, scrollController: scrollController),
     ),
   ).whenComplete(() => onClosed?.call());
+}
+
+/// Restarts the checkout for an order that was created but never paid —
+/// checkout clears the cart, so My Orders is the only way back to the payment
+/// for it. The amount is the order total the server already priced. After the
+/// method sheet the customer lands in the live status sheet: prompt sent,
+/// waiting for the PIN, then a receipt or a retry — never a silent return.
+Future<void> _payPendingOrder(
+  BuildContext context,
+  WidgetRef ref,
+  ShopOrder order, {
+  PaymentMethod initialMethod = PaymentMethod.mobileMoney,
+}) async {
+  final user = ref.read(authSessionProvider)?.user;
+  final amountLabel = _amount(order.currency, order.total);
+  final summary =
+      'Order ${order.reference} · ${order.itemCount} '
+      '${order.itemCount == 1 ? 'item' : 'items'}';
+  final choice = await showPaymentMethodSheet(
+    context: context,
+    amountLabel: amountLabel,
+    orderSummary: summary,
+    registeredNumber: user?.contactPhone ?? '',
+    showMobileMoney: true,
+    initialMethod: initialMethod,
+  );
+  if (choice == null || !context.mounted) return;
+
+  final notifier = ref.read(paymentSessionProvider.notifier);
+  final outcome = await showPaymentStatusSheet(
+    context: context,
+    amountLabel: amountLabel,
+    orderNumber: order.reference,
+    orderSummary: summary,
+    initialMethod: choice.method,
+    start: () => notifier.beginPayment(
+      PendingPayment.shopOrder(
+        reference: newPaymentReference(),
+        clientReference: newClientReference(),
+        orderId: order.id,
+        orderNumber: order.reference,
+        total: order.total,
+        currency: order.currency,
+      ),
+      method: choice.method,
+      momoNumber: choice.momoNumber,
+    ),
+  );
+  if (!context.mounted) return;
+
+  final phase = ref.read(paymentSessionProvider).phase;
+  if (phase == PaymentPhase.completed) {
+    notifier.reset();
+    ref.invalidate(userOrdersProvider);
+    ref.invalidate(ordersControllerProvider);
+    if (outcome == PaymentFlowOutcome.viewOrder) {
+      // The sheet behind still holds the unpaid snapshot — close it so the
+      // refreshed list (paid, with tracking) is back in front.
+      Navigator.of(context).pop();
+    }
+    return;
+  }
+  if (outcome == PaymentFlowOutcome.tryCard) {
+    await _payPendingOrder(
+      context,
+      ref,
+      order,
+      initialMethod: PaymentMethod.card,
+    );
+  }
+}
+
+/// The customer's confirmed drop-off pin, when the tracking payload carries
+/// both coordinates (the backend includes them on `shippingAddress`).
+DriverLocation? _dropOffPin(ShopOrderTracking tracking) {
+  final address = tracking.shippingAddress;
+  if (address == null || !address.hasDeliveryPin) return null;
+  return DriverLocation(
+    latitude: address.latitude!,
+    longitude: address.longitude!,
+  );
 }
 
 class OrdersScreen extends ConsumerStatefulWidget {
@@ -548,7 +648,7 @@ class _OrderCard extends ConsumerWidget {
                     ),
                     const Spacer(),
                     Text(
-                      '${order.currency} ${order.total.toStringAsFixed(2)}',
+                      _amount(order.currency, order.total),
                       style: const TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w900,
@@ -697,7 +797,7 @@ class _OrderDetailSheet extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  '${order.currency} ${order.total.toStringAsFixed(2)}',
+                  _amount(order.currency, order.total),
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w900,
                     color: AppColors.primary,
@@ -800,11 +900,18 @@ class _OrderDetailSheet extends ConsumerWidget {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Live driver pin — courier partner streams GPS fixes to
-                    // `lastDriverLocation` once the parcel is picked up.
-                    if (tracking.lastDriverLocation != null &&
-                        !tracking.isTerminal) ...[
-                      DriverLocationMap(location: tracking.lastDriverLocation!),
+                    // Keep the map reachable before the first GPS fix too. The
+                    // full-screen view explains that waiting state rather than
+                    // pretending the rider is already moving.
+                    if (liveStatus != 'pending' &&
+                        liveStatus != 'cancelled') ...[
+                      _LiveMapEntryCard(
+                        hasLiveLocation:
+                            tracking.lastDriverLocation != null &&
+                            !tracking.lastDriverLocation!.isStale(),
+                        hasDestination: _dropOffPin(tracking) != null,
+                        onTap: () => showLiveDeliveryMap(context, order),
+                      ),
                       const SizedBox(height: 14),
                     ],
                     // The rider card appears from `driver_assigned` onwards —
@@ -853,6 +960,14 @@ class _OrderDetailSheet extends ConsumerWidget {
                         event: tracking.events[i],
                         isLast: i == tracking.events.length - 1,
                         isLatest: i == tracking.events.length - 1,
+                        onMapTap:
+                            const {
+                              'picked_up',
+                              'out_for_delivery',
+                              'shipped',
+                            }.contains(tracking.events[i].status.toLowerCase())
+                            ? () => showLiveDeliveryMap(context, order)
+                            : null,
                       ),
                   ],
                 );
@@ -894,7 +1009,7 @@ class _OrderDetailSheet extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        '${order.currency} ${(item.price * item.quantity).toStringAsFixed(2)}',
+                        _amount(order.currency, item.price * item.quantity),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ],
@@ -909,24 +1024,26 @@ class _OrderDetailSheet extends ConsumerWidget {
               if (order.subtotal != null)
                 _OrderTotalRow(
                   label: 'Subtotal',
-                  value:
-                      '${order.currency} ${order.subtotal!.toStringAsFixed(2)}',
+                  value: _amount(order.currency, order.subtotal!),
                 ),
               if ((order.discount ?? 0) > 0)
                 _OrderTotalRow(
                   label: 'Discount',
-                  value:
-                      '-${order.currency} ${order.discount!.toStringAsFixed(2)}',
+                  value: '-${_amount(order.currency, order.discount!)}',
                 ),
               if ((order.deliveryFee ?? 0) > 0)
                 _OrderTotalRow(
                   label: 'Delivery fee',
-                  value:
-                      '${order.currency} ${order.deliveryFee!.toStringAsFixed(2)}',
+                  value: _amount(order.currency, order.deliveryFee!),
+                ),
+              if ((order.deliveryDistanceKm ?? 0) > 0)
+                _OrderTotalRow(
+                  label: 'Delivery distance',
+                  value: '${order.deliveryDistanceKm!.toStringAsFixed(1)} km',
                 ),
               _OrderTotalRow(
                 label: 'Total',
-                value: '${order.currency} ${order.total.toStringAsFixed(2)}',
+                value: _amount(order.currency, order.total),
                 emphasized: true,
               ),
             ],
@@ -958,6 +1075,43 @@ class _OrderDetailSheet extends ConsumerWidget {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
+              // The exact drop-off pin the courier routes to — surfaced so the
+              // customer can confirm it is their gate/landmark before handover.
+              if (order.shippingAddress!.hasDeliveryPin)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.place_outlined,
+                        size: 13,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${order.shippingAddress!.latitude!.toStringAsFixed(5)}, '
+                        '${order.shippingAddress!.longitude!.toStringAsFixed(5)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (_needsPayment(order)) ...[
+              const SizedBox(height: 24),
+              AppButton(
+                label: 'Pay now · ${_amount(order.currency, order.total)}',
+                icon: const Icon(
+                  Icons.lock_outline_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+                onPressed: () => _payPendingOrder(context, ref, order),
+              ),
             ],
             if (order.canBeCancelled) ...[
               const SizedBox(height: 24),
@@ -1184,6 +1338,118 @@ class _CourierDriverCard extends StatelessWidget {
   }
 }
 
+class _LiveMapEntryCard extends StatelessWidget {
+  const _LiveMapEntryCard({
+    required this.hasLiveLocation,
+    required this.hasDestination,
+    required this.onTap,
+  });
+
+  final bool hasLiveLocation;
+  final bool hasDestination;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subtitle = hasLiveLocation
+        ? 'See your courier moving towards your delivery pin'
+        : hasDestination
+        ? 'Your destination is ready; courier GPS appears after pickup'
+        : 'Open the delivery map for the latest courier status';
+
+    return Material(
+      color: isDark ? AppColors.darkSurface : Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.08),
+                isDark ? AppColors.darkSurface : Colors.white,
+              ],
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: const Icon(
+                  Icons.map_rounded,
+                  color: Colors.white,
+                  size: 25,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Track delivery on map',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (hasLiveLocation) ...[
+                      const SizedBox(height: 7),
+                      const Row(
+                        children: [
+                          Icon(Icons.circle, size: 7, color: AppColors.success),
+                          SizedBox(width: 5),
+                          Text(
+                            'LIVE COURIER LOCATION',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.45,
+                              color: AppColors.success,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 17,
+                color: AppColors.primary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Timeline row for a tracking event — dot + connector line. Real courier
 /// events often arrive without `message`, so the row always shows the status
 /// label, then the partner's message/location only when present.
@@ -1192,11 +1458,13 @@ class _TrackingEventRow extends StatelessWidget {
     required this.event,
     required this.isLast,
     required this.isLatest,
+    this.onMapTap,
   });
 
   final TrackingTimelineEvent event;
   final bool isLast;
   final bool isLatest;
+  final VoidCallback? onMapTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1244,67 +1512,102 @@ class _TrackingEventRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    event.title,
-                    style: TextStyle(
-                      fontWeight: isLatest ? FontWeight.w800 : FontWeight.w600,
-                      fontSize: 13.5,
-                      color: warning ? scheme.error : null,
-                    ),
-                  ),
-                  if (detail != null)
+            child: InkWell(
+              onTap: onMapTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      detail,
+                      event.title,
                       style: TextStyle(
-                        fontSize: 12.5,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.35,
+                        fontWeight: isLatest
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        fontSize: 13.5,
+                        color: warning ? scheme.error : null,
                       ),
                     ),
-                  if (event.location != null)
-                    Text(
-                      event.location!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  if (proof != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.verified_rounded,
-                            size: 14,
-                            color: AppColors.success,
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              proof,
+                    if (onMapTap != null)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.map_outlined,
+                              size: 14,
+                              color: AppColors.primary,
+                            ),
+                            SizedBox(width: 5),
+                            Text(
+                              'View live map',
                               style: TextStyle(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.success,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primary,
                               ),
                             ),
-                          ),
-                        ],
+                            SizedBox(width: 3),
+                            Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 13,
+                              color: AppColors.primary,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  if (time.isNotEmpty)
-                    Text(
-                      time,
-                      style: TextStyle(fontSize: 11.5, color: scheme.outline),
-                    ),
-                ],
+                    if (detail != null)
+                      Text(
+                        detail,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: scheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                    if (event.location != null)
+                      Text(
+                        event.location!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    if (proof != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.verified_rounded,
+                              size: 14,
+                              color: AppColors.success,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                proof,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.success,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (time.isNotEmpty)
+                      Text(
+                        time,
+                        style: TextStyle(fontSize: 11.5, color: scheme.outline),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

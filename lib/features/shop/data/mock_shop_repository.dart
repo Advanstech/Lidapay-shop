@@ -329,6 +329,16 @@ class MockShopRepository implements ShopRepository {
           paymentStatus: 'paid',
           carrier: 'Ghana Post EMS',
           trackingNumber: 'GHP-TRACK-001',
+          shippingAddress: const ShippingAddress(
+            fullName: 'Ama Mensah',
+            phone: '0244588584',
+            addressLine1: '6 Tanbu Lane, East Legon',
+            city: 'Accra',
+            region: 'Greater Accra',
+            country: 'Ghana',
+            latitude: 5.65,
+            longitude: -0.12,
+          ),
           items: const [
             ShopOrderItem(
               productId: 'p1',
@@ -381,6 +391,7 @@ class MockShopRepository implements ShopRepository {
       status: order.status,
       carrier: order.carrier ?? 'Frank Courier',
       trackingNumber: order.trackingNumber ?? 'TRK-${order.reference}',
+      shippingAddress: order.shippingAddress,
       courierDriver: CourierDriver(
         name: 'King Nabla',
         phoneMasked: '***-***-3201',

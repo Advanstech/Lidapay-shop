@@ -265,13 +265,23 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
-    // The detected operator's plans lead the grid.
+    // The detected operator's plans lead the step, labelled as the match.
     expect(find.text('Choose Data Bundle'), findsOneWidget);
+    expect(find.textContaining('matched to your number'), findsOneWidget);
     expect(find.text('1GB Monthly'), findsOneWidget);
+
+    // Every other network keeps its catalogue, but behind its own labelled
+    // section instead of chips sitting beside the detected match.
+    expect(find.text('Other networks'), findsOneWidget);
+    expect(find.text('30GB Monthly'), findsNothing);
 
     // Browsing another operator exposes a plan priced above the detected
     // operator's max — the range gate must not block it.
+    await tester.ensureVisible(find.text('Glo Nigeria'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.tap(find.text('Glo Nigeria'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await tester.ensureVisible(find.text('30GB Monthly'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.text('30GB Monthly'), findsOneWidget);
 

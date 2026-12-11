@@ -46,10 +46,13 @@ class ActivityFeed {
         ApiEndpoints.userTransactions(id),
         queryParameters: {'page': 1, 'limit': limit},
       );
-      final rows = _extractListRows(
-        raw,
-        const ['transactions', 'data', 'items', 'results', 'records'],
-      );
+      final rows = _extractListRows(raw, const [
+        'transactions',
+        'data',
+        'items',
+        'results',
+        'records',
+      ]);
       return rows.map(Transaction.fromApiJson).toList();
     } catch (_) {
       return const [];
@@ -222,6 +225,21 @@ class ActivityFeed {
               'title',
               'name',
             ]);
+
+            // Parse line items from the order payload — the shop endpoint
+            // returns an `items` array with each product's details.
+            List<TransactionItem>? parsedItems;
+            final rawItems = pool['items'];
+            if (rawItems is List && rawItems.isNotEmpty) {
+              parsedItems = rawItems
+                  .whereType<Map>()
+                  .map(
+                    (e) =>
+                        TransactionItem.fromJson(Map<String, dynamic>.from(e)),
+                  )
+                  .toList();
+            }
+
             return Transaction(
               id: stringField(pool, const ['_id', 'id']) ?? reference,
               reference: reference,
@@ -248,6 +266,8 @@ class ActivityFeed {
                   'Lidapay Shop',
               description: itemName ?? 'Shop order · $reference',
               isCredit: false,
+              items: parsedItems,
+              shopOrderMetadata: Map<String, dynamic>.from(row),
             );
           })
           .whereType<Transaction>()

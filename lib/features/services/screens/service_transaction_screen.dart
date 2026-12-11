@@ -815,6 +815,9 @@ class _EnhancedInternetDataWizardState
   bool _networkLocked = false;
   DataBundle? _selectedBundle;
   bool _showAllBundles = false;
+  // "Other networks" sections on the plan step, keyed by operator id. A
+  // section also opens itself whenever its plan is the selected one.
+  final _expandedOtherNetworks = <String>{};
   bool _showAllQuickAmounts = false;
   static const int _initialQuickAmountCount = 6;
   bool _submitting = false;
@@ -2433,7 +2436,7 @@ class _EnhancedInternetDataWizardState
     final withBundles = networks.where((n) => n.bundles.isNotEmpty).toList();
     final detectedId = _detectedOperator?.id.toString();
     // Detected operator leads the list so the user's own network is the
-    // default; others stay available as alternatives.
+    // default even while the number is still unresolved.
     if (detectedId != null) {
       withBundles.sort((a, b) {
         final aw = a.id == detectedId ? 0 : 1;
@@ -2441,17 +2444,66 @@ class _EnhancedInternetDataWizardState
         return aw.compareTo(bw);
       });
     }
-    final userPicked = withBundles.any((n) => n.id == _networkId);
-    final active = withBundles.isEmpty
-        ? null
-        : withBundles.firstWhere(
-            (n) => detectedId != null && !_manualNetwork
-                ? n.id == detectedId
-                : (userPicked ? n.id == _networkId : n.id == detectedId),
-            orElse: () => withBundles.first,
-          );
+    // The operator the number resolves to (or the one the user named on the
+    // Network step) leads the step. Every other network that sells plans is
+    // still browsable, but in its own labelled section below — a chip row
+    // beside the match made a rival network's bundle one accidental tap away.
+    final detectedName = _detectedOperator?.name.trim().toUpperCase();
+    final trustedId = detectedId != null && !_manualNetwork
+        ? detectedId
+        : (_manualNetwork && _networkId != null && _networkId != 'auto'
+              ? _networkId
+              : null);
+    ServiceOption? preferred;
+    for (final n in withBundles) {
+      if (n.id == trustedId) {
+        preferred = n;
+        break;
+      }
+    }
+    // Reloadly's catalogue routes do not always agree on the operator id, so
+    // the detected name is the fallback key when the ids disagree.
+    if (preferred == null &&
+        !_manualNetwork &&
+        detectedName != null &&
+        detectedName.isNotEmpty) {
+      for (final n in withBundles) {
+        if (n.name.toUpperCase().contains(detectedName)) {
+          preferred = n;
+          break;
+        }
+      }
+    }
+    final active = preferred ?? withBundles.firstOrNull;
     if (active == null) return _buildGlobalAmountStep(isDark, cardBg);
     final bundles = active.bundles;
+    final others = withBundles.where((n) => n.id != active.id).toList();
+    final matchedToNumber = detectedId != null && !_manualNetwork;
+
+    // Plan tap is the same for every network: the operator id travels with the
+    // chosen plan so the purchase can never be billed to the wrong network.
+    List<Widget> planCardsFor(ServiceOption op) => [
+      for (final bundle in op.bundles) ...[
+        _DataPlanCard(
+          bundle: bundle,
+          convertedLabel:
+              _detectedOperator?.paymentAmount(bundle.price) != null &&
+                  _detectedOperator?.fxCurrencyCode != null
+              ? '≈ ${_detectedOperator!.fxCurrencyCode} '
+                    '${_detectedOperator!.paymentAmount(bundle.price)!.toStringAsFixed(2)}'
+              : null,
+          selected: _selectedBundle == bundle,
+          cardBg: cardBg,
+          isDark: isDark,
+          onTap: () => setState(() {
+            _networkId = op.id;
+            _selectedBundle = bundle;
+            _amount.text = bundle.price.toStringAsFixed(2);
+          }),
+        ),
+        const SizedBox(height: 14),
+      ],
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2463,93 +2515,103 @@ class _EnhancedInternetDataWizardState
         ),
         const SizedBox(height: 6),
         Text(
-          active.id == detectedId
-              ? '${bundles.length} plans for ${active.name} · matched to your number'
-              : '${bundles.length} plans for ${_selectedCountry.name}',
+          '${bundles.length} plans for ${active.name}'
+          '${matchedToNumber ? ' · matched to your number' : ''}',
           style: TextStyle(fontSize: 14.5, color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 18),
-        if (withBundles.length > 1) ...[
-          SizedBox(
-            height: 42,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: withBundles.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final op = withBundles[i];
-                final selected = op.id == active.id;
-                return GestureDetector(
-                  // Same route as the Network step, so the pick locks and the
-                  // operator's own plans/bundles reset together.
-                  onTap: () => _pickNetwork(op.id, networks),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? AppColors.primary.withValues(alpha: 0.18)
-                          : cardBg,
-                      borderRadius: BorderRadius.circular(21),
-                      border: Border.all(
-                        color: selected
-                            ? AppColors.primary
-                            : (isDark
-                                  ? Colors.white12
-                                  : const Color(0xFFE5E3EC)),
-                        width: selected ? 1.5 : 1,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        OperatorLogoBadge(
-                          name: op.name,
-                          logoUrl: op.id == detectedId
-                              ? _detectedOperator?.logoUrl
-                              : null,
-                          size: 22,
+        ...planCardsFor(active),
+        if (others.isNotEmpty) ...[
+          Text(
+            'Other networks',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Tap a network to see its plans.',
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          for (final op in others) ...[
+            Builder(
+              builder: (context) {
+                final expanded =
+                    _expandedOtherNetworks.contains(op.id) ||
+                    op.bundles.contains(_selectedBundle);
+                return Column(
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() {
+                        if (!_expandedOtherNetworks.remove(op.id)) {
+                          _expandedOtherNetworks.add(op.id);
+                        }
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          op.name,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: selected
-                                ? AppColors.primary
-                                : scheme.onSurfaceVariant,
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white12
+                                : const Color(0xFFE5E3EC),
                           ),
                         ),
-                      ],
+                        child: Row(
+                          children: [
+                            OperatorLogoBadge(
+                              name: op.name,
+                              logoUrl: op.flagUrl,
+                              size: 26,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    op.name,
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${op.bundles.length} plan${op.bundles.length == 1 ? '' : 's'} available',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              expanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              color: AppColors.primary,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    if (expanded) ...planCardsFor(op),
+                  ],
                 );
               },
             ),
-          ),
-          const SizedBox(height: 16),
-        ],
-        for (final bundle in bundles) ...[
-          _DataPlanCard(
-            bundle: bundle,
-            convertedLabel:
-                _detectedOperator?.paymentAmount(bundle.price) != null &&
-                    _detectedOperator?.fxCurrencyCode != null
-                ? '≈ ${_detectedOperator!.fxCurrencyCode} '
-                      '${_detectedOperator!.paymentAmount(bundle.price)!.toStringAsFixed(2)}'
-                : null,
-            selected: _selectedBundle == bundle,
-            cardBg: cardBg,
-            isDark: isDark,
-            onTap: () => setState(() {
-              _networkId = active.id;
-              _selectedBundle = bundle;
-              _amount.text = bundle.price.toStringAsFixed(2);
-            }),
-          ),
-          const SizedBox(height: 14),
+          ],
         ],
       ],
     );

@@ -21,15 +21,17 @@ class PaymentChoice {
 /// Opens the dedicated Lidapay payment sheet — shown *after* the user has
 /// reviewed and confirmed their order. Returns null if dismissed.
 ///
-/// [showMobileMoney] hides the GTPay `debitwallet` rail when false — the
-/// shop contract keeps that option disabled until GTBank finishes
-/// production onboarding (ExpressPay checkout already accepts MoMo).
+/// [showMobileMoney] keeps the GTPay `debitwallet` rail on the sheet for
+/// callers that can settle it. GTBank cleared LidaPay for production, so the
+/// shop offers it alongside Advansis Pay / ExpressPay; pass false to hide the
+/// MoMo rail again if the backend authorization gap reopens.
 Future<PaymentChoice?> showPaymentMethodSheet({
   required BuildContext context,
   required String amountLabel,
   required String orderSummary,
   required String registeredNumber,
   bool showMobileMoney = true,
+  PaymentMethod initialMethod = PaymentMethod.mobileMoney,
 }) {
   return showModalBottomSheet<PaymentChoice>(
     context: context,
@@ -41,6 +43,7 @@ Future<PaymentChoice?> showPaymentMethodSheet({
       orderSummary: orderSummary,
       registeredNumber: registeredNumber,
       showMobileMoney: showMobileMoney,
+      initialMethod: initialMethod,
     ),
   );
 }
@@ -99,20 +102,23 @@ class _PaymentSheet extends StatefulWidget {
     required this.orderSummary,
     required this.registeredNumber,
     required this.showMobileMoney,
+    required this.initialMethod,
   });
 
   final String amountLabel;
   final String orderSummary;
   final String registeredNumber;
   final bool showMobileMoney;
+  final PaymentMethod initialMethod;
 
   @override
   State<_PaymentSheet> createState() => _PaymentSheetState();
 }
 
 class _PaymentSheetState extends State<_PaymentSheet> {
-  late PaymentMethod _method =
-      widget.showMobileMoney ? PaymentMethod.mobileMoney : PaymentMethod.card;
+  late PaymentMethod _method = widget.showMobileMoney
+      ? widget.initialMethod
+      : PaymentMethod.card;
   late _MomoNet _net;
   late bool _customWallet;
   late final String _registered;
@@ -327,9 +333,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
                   selected: _net == net,
                   isDark: isDark,
                   onTap: () {
-                    if (hasDefault &&
-                        !_customWallet &&
-                        defaultNet == net) {
+                    if (hasDefault && !_customWallet && defaultNet == net) {
                       return;
                     }
                     _pickCustomWallet(net);
@@ -677,7 +681,9 @@ class _SegmentedRailPicker extends StatelessWidget {
           Expanded(
             child: _SegmentTab(
               icon: Icons.credit_card_rounded,
-              label: 'Debit / Credit Card',
+              // "Card" keeps the pair readable at iPhone width; the panel
+              // heading below spells out the debit/credit detail.
+              label: 'Card',
               selected: method == PaymentMethod.card,
               onTap: () => onChanged(PaymentMethod.card),
             ),
@@ -846,7 +852,7 @@ class _DefaultWalletCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${net.label} · Registered number',
+                        'Registered number',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1138,8 +1144,9 @@ class _BottomPayBar extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w900,
-                            color:
-                                ready ? Colors.white : scheme.onSurfaceVariant,
+                            color: ready
+                                ? Colors.white
+                                : scheme.onSurfaceVariant,
                           ),
                         ),
                       ),

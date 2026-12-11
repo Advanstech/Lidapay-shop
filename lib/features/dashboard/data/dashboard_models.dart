@@ -89,6 +89,75 @@ enum TransactionStatus {
   }
 }
 
+/// One line item from a shop order — the transaction details sheet and
+/// receipt builder display these under the order summary.
+class TransactionItem extends Equatable {
+  const TransactionItem({
+    required this.name,
+    required this.quantity,
+    required this.price,
+    this.sku,
+    this.imageAsset,
+  });
+
+  final String name;
+  final int quantity;
+  final double price;
+  final String? sku;
+  final String? imageAsset;
+
+  double get lineTotal => price * quantity;
+
+  factory TransactionItem.fromJson(Map<String, dynamic> json) {
+    final pool = <String, dynamic>{...json};
+
+    String stringField(Map<String, dynamic> map, List<String> keys) {
+      for (final key in keys) {
+        final raw = map[key];
+        if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+      }
+      return '';
+    }
+
+    double? numberField(Map<String, dynamic> map, List<String> keys) {
+      for (final key in keys) {
+        final raw = map[key];
+        if (raw is num) return raw.toDouble();
+        if (raw is String) return double.tryParse(raw);
+      }
+      return null;
+    }
+
+    int? intField(Map<String, dynamic> map, List<String> keys) {
+      for (final key in keys) {
+        final raw = map[key];
+        if (raw is int) return raw;
+        if (raw is num) return raw.round();
+        if (raw is String) return int.tryParse(raw);
+      }
+      return null;
+    }
+
+    return TransactionItem(
+      name: stringField(pool, const ['name', 'productName', 'title']).isNotEmpty
+          ? stringField(pool, const ['name', 'productName', 'title'])
+          : 'Item',
+      quantity: intField(pool, const ['quantity', 'qty', 'count']) ?? 1,
+      price:
+          numberField(pool, const ['price', 'unitPrice', 'priceEach']) ?? 0.0,
+      sku: stringField(pool, const ['sku', 'productSku', 'variantSku']),
+      imageAsset: stringField(pool, const [
+        'imageAsset',
+        'imageUrl',
+        'thumbnail',
+      ]),
+    );
+  }
+
+  @override
+  List<Object?> get props => [name, quantity, price, sku];
+}
+
 class Transaction extends Equatable {
   const Transaction({
     required this.id,
@@ -103,6 +172,8 @@ class Transaction extends Equatable {
     this.isCredit,
     this.statusDetail,
     this.isAwaitingRecipientDecision = false,
+    this.items,
+    this.shopOrderMetadata,
   });
 
   final String id;
@@ -129,6 +200,14 @@ class Transaction extends Equatable {
   /// decision (`status.service == 'decision_pending'` on the ledger). The
   /// dashboard surfaces these as live "waiting" cards until they settle.
   final bool isAwaitingRecipientDecision;
+
+  /// Line items for shop orders — parsed from the order's `items` array.
+  /// Null for non-shop transactions or when items aren't available.
+  final List<TransactionItem>? items;
+
+  /// Raw shop-order payload kept for receipt / detail lookups (delivery
+  /// address, shipping method, payment status, …). Null for non-shop rows.
+  final Map<String, dynamic>? shopOrderMetadata;
 
   /// Resolved direction used by every activity row/summary.
   bool get isMoneyIn =>
@@ -265,8 +344,7 @@ class Transaction extends Equatable {
     final currency =
         (json['monetary'] is Map
                 ? ((json['monetary'] as Map)['currency'] ?? json['currency'])
-                : json['currency'] ??
-                      'GHS')
+                : json['currency'] ?? 'GHS')
             .toString()
             .trim()
             .toUpperCase();
@@ -292,6 +370,24 @@ class Transaction extends Equatable {
                   json['result'])
               ?.toString();
     }
+    // Parse line items from the shop order payload — the orders endpoint
+    // returns an `items` array with name/quantity/price per product.
+    List<TransactionItem>? parsedItems;
+    Map<String, dynamic>? shopMeta;
+    final rawItems = json['items'];
+    if (rawItems is List && rawItems.isNotEmpty) {
+      parsedItems = rawItems
+          .whereType<Map>()
+          .map((e) => TransactionItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    // Keep the full shop-order payload when the row clearly comes from the
+    // shop endpoint (has items or an orderNumber).
+    if (parsedItems != null ||
+        (json['orderNumber'] ?? '').toString().isNotEmpty) {
+      shopMeta = Map<String, dynamic>.from(json);
+    }
+
     return Transaction(
       id: (json['_id'] ?? json['id'] ?? reference ?? '').toString(),
       reference: reference ?? '',
@@ -308,6 +404,8 @@ class Transaction extends Equatable {
       isCredit: isCredit,
       statusDetail: statusDetail,
       isAwaitingRecipientDecision: awaitingDecision,
+      items: parsedItems,
+      shopOrderMetadata: shopMeta,
     );
   }
 
@@ -322,6 +420,8 @@ class Transaction extends Equatable {
     createdAt,
     statusDetail,
     isAwaitingRecipientDecision,
+    items,
+    shopOrderMetadata,
   ];
 }
 

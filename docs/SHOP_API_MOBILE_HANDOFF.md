@@ -174,11 +174,18 @@ Show this quote on the checkout review screen. Requote after changing the cart o
   },
   "deliveryDistanceKm": 8.6,   // optional — driving km from pickup to destination, computed on-device via Google Maps
   "paymentMethod": "momo",   // momo | card | wallet (default "momo")
-  "redirectUrl": "lidapay://shop/checkout/callback"
+  "clientReference": "LDP-…" // optional idempotency key, echoed as X-Idempotency-Key
 }
 // shippingAddress is effectively REQUIRED — user profiles have no address
 // fields, so the profile fallback returns 400 "Shipping address incomplete".
 ```
+
+> **Do not send `redirectUrl` to checkout.** The deployed DTO types the field
+> as a number, so the app's `lidapay://…` deep link is rejected with
+> `400 [redirectUrl must be a number conforming to the specified constraints]`
+> — the exact error that used to stop the flow before the payment sheet. The
+> field is optional there; the hosted payment is initiated separately
+> (`/payments/initiate`) with the shop callback URL.
 
 ### Delivery destination, tariff, and privacy boundary
 
