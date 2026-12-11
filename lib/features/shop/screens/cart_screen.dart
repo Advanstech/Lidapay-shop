@@ -746,7 +746,9 @@ class _CartLine extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Tooltip(
-                            message: 'Decrease quantity',
+                            message: item.quantity <= 1
+                                ? 'Remove from cart'
+                                : 'Decrease quantity',
                             child: InkWell(
                               onTap: updating
                                   ? null
@@ -757,10 +759,18 @@ class _CartLine extends ConsumerWidget {
                                           item.quantity - 1,
                                         ),
                               borderRadius: BorderRadius.circular(10),
-                              child: const SizedBox(
+                              child: SizedBox(
                                 width: 40,
                                 height: 40,
-                                child: Icon(Icons.remove_rounded, size: 18),
+                                child: Icon(
+                                  item.quantity <= 1
+                                      ? Icons.delete_outline_rounded
+                                      : Icons.remove_rounded,
+                                  size: 18,
+                                  color: item.quantity <= 1
+                                      ? scheme.error
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
@@ -775,9 +785,16 @@ class _CartLine extends ConsumerWidget {
                             ),
                           ),
                           Tooltip(
-                            message: 'Increase quantity',
+                            message:
+                                product.stock > 0 &&
+                                    item.quantity >= product.stock
+                                ? 'Out of stock'
+                                : 'Increase quantity',
                             child: InkWell(
-                              onTap: updating || item.quantity >= product.stock
+                              onTap:
+                                  updating ||
+                                      (product.stock > 0 &&
+                                          item.quantity >= product.stock)
                                   ? null
                                   : () => ref
                                         .read(cartProvider.notifier)
