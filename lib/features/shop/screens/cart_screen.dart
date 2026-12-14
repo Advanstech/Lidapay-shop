@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
@@ -69,6 +70,26 @@ class _CartScreenState extends ConsumerState<CartScreen>
     final user = ref.read(authSessionProvider)?.user;
     final cartData = ref.read(cartProvider).valueOrNull;
     if (cartData == null || cartData.items.isEmpty) return;
+    if (!ref.read(connectivityServiceProvider).isOnline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Checkout requires an internet connection.'),
+        ),
+      );
+      return;
+    }
+    final pendingChanges =
+        ref.read(pendingCartOperationsCountProvider).valueOrNull ?? 0;
+    if (pendingChanges > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your offline cart changes are still syncing. Try again shortly.',
+          ),
+        ),
+      );
+      return;
+    }
 
     final address = await showShippingAddressSheet(
       context: context,
@@ -351,6 +372,11 @@ class _CartScreenState extends ConsumerState<CartScreen>
       ),
     );
     final itemCount = cart.valueOrNull?.itemCount ?? 0;
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
+    final pendingCartChanges =
+        ref.watch(pendingCartOperationsCountProvider).valueOrNull ?? 0;
+    final syncNotice = ref.watch(cartSyncNoticeProvider);
+    final checkoutBlocked = !isOnline || pendingCartChanges > 0;
 
     return Scaffold(
       body: Column(
@@ -363,6 +389,17 @@ class _CartScreenState extends ConsumerState<CartScreen>
             onOpenOrders: () => context.push(AppRoutes.orders),
             onClear: () => ref.read(cartProvider.notifier).clear(),
           ),
+          if (!isOnline || pendingCartChanges > 0)
+            _CartOfflineNotice(
+              isOnline: isOnline,
+              pendingChanges: pendingCartChanges,
+            ),
+          if (syncNotice != null)
+            _CartSyncNotice(
+              message: syncNotice,
+              onDismiss: () =>
+                  ref.read(cartSyncNoticeProvider.notifier).state = null,
+            ),
           Expanded(
             child: paymentActive
                 ? const PaymentAwaitingPanel()
@@ -492,7 +529,8 @@ class _CartScreenState extends ConsumerState<CartScreen>
                                 size: 18,
                               ),
                               loading: _checkingOut || _quoting,
-                              onPressed: (_checkingOut || _quoting)
+                              onPressed:
+                                  (_checkingOut || _quoting || checkoutBlocked)
                                   ? null
                                   : _checkout,
                             ),
@@ -501,6 +539,106 @@ class _CartScreenState extends ConsumerState<CartScreen>
                       ),
                     ],
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CartOfflineNotice extends StatelessWidget {
+  const _CartOfflineNotice({
+    required this.isOnline,
+    required this.pendingChanges,
+  });
+
+  final bool isOnline;
+  final int pendingChanges;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final syncing = isOnline && pendingChanges > 0;
+    final message = syncing
+        ? 'Syncing your offline cart changes…'
+        : pendingChanges > 0
+        ? '$pendingChanges cart ${pendingChanges == 1 ? 'change' : 'changes'} will sync when you reconnect.'
+        : 'You are viewing a saved cart. Checkout is unavailable offline.';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+      color: scheme.tertiaryContainer,
+      child: Row(
+        children: [
+          Icon(
+            syncing ? Icons.sync_rounded : Icons.cloud_off_outlined,
+            size: 17,
+            color: scheme.onTertiaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onTertiaryContainer,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A cart edit the server permanently rejected (e.g. the product sold out).
+/// The outbox cannot retry it, so the reason is shown until dismissed instead
+/// of the quantity silently reverting.
+class _CartSyncNotice extends StatelessWidget {
+  const _CartSyncNotice({required this.message, required this.onDismiss});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 9, 4, 9),
+      color: scheme.errorContainer,
+      child: Row(
+        children: [
+          Icon(
+            Icons.error_outline_rounded,
+            size: 17,
+            color: scheme.onErrorContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onErrorContainer,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onDismiss,
+            tooltip: 'Dismiss',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: scheme.onErrorContainer,
+            ),
           ),
         ],
       ),

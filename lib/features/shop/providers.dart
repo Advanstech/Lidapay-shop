@@ -6,17 +6,60 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/network/connectivity_service.dart';
 import '../../core/network/token_store.dart';
+import '../../core/offline/offline_identity.dart';
+import '../../core/offline/offline_store.dart';
+import '../../core/offline/offline_sync_service.dart';
+import '../../core/offline/providers.dart';
 import '../auth/providers.dart';
 import '../payments/data/pending_payment.dart';
+import 'data/offline_first_shop_repository.dart';
 import 'data/shop_models.dart';
 import 'data/shop_repository.dart';
 import 'data/remote_shop_repository.dart';
 
 /// One-line swap point between the mock backend and the live shop API.
 final shopRepositoryProvider = Provider<ShopRepository>((ref) {
-  return RemoteShopRepository(ref.watch(apiClientProvider));
+  ref.watch(authSessionProvider);
+  final remote = RemoteShopRepository(ref.watch(apiClientProvider));
+  return OfflineFirstShopRepository(
+    remote,
+    ref.watch(offlineStoreProvider),
+    userScope: offlineUserScope(ref.watch(tokenStoreProvider)),
+    isOffline: () => !ref.read(connectivityServiceProvider).isOnline,
+  );
 });
+
+final pendingCartOperationsCountProvider = StreamProvider<int>((ref) {
+  ref.watch(authSessionProvider);
+  return ref
+      .watch(offlineStoreProvider)
+      .watchPendingOperationCount(
+        userScope: offlineUserScope(ref.watch(tokenStoreProvider)),
+        entity: OfflineStore.shopCartEntity,
+      );
+});
+
+final shopOfflineSyncServiceProvider = Provider<OfflineSyncService>((ref) {
+  final service = OfflineSyncService(
+    connectivity: ref.watch(connectivityServiceProvider),
+    synchronize: () {
+      final repository = ref.read(shopRepositoryProvider);
+      if (repository is OfflineFirstShopRepository) {
+        return repository.synchronizeWithResult();
+      }
+      return Future.value(true);
+    },
+  )..start();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+/// Reason the server permanently rejected an offline cart edit. Such an
+/// operation is dropped from the outbox, so this notice is the only place the
+/// customer can learn why their quantity reverted.
+final cartSyncNoticeProvider = StateProvider<String?>((ref) => null);
 
 /// Browse filters; both feed into [shopProductsProvider].
 final shopSearchQueryProvider = StateProvider<String>((ref) => '');

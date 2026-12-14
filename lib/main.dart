@@ -9,6 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app.dart';
 import 'core/device/device_identity.dart';
 import 'core/network/token_store.dart';
+import 'core/offline/offline_database.dart';
+import 'core/offline/offline_database_opener.dart';
+import 'core/offline/offline_security.dart';
+import 'core/offline/providers.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/providers.dart';
@@ -120,15 +124,34 @@ void main() {
         debugPrint('Token store load non-fatal warning: $e');
       }
 
+      OfflineDatabase? offlineDatabase;
+      try {
+        final offlineKey = await OfflineDatabaseSecurity.loadOrCreateKey(
+          secrets,
+        );
+        offlineDatabase = await openOfflineDatabaseWithRecovery(offlineKey)
+            .timeout(const Duration(seconds: 4));
+      } catch (e) {
+        debugPrint('Offline database initialization warning: $e');
+      }
+      offlineDatabase ??= OfflineDatabase.memory();
+
       final container = ProviderContainer(
         overrides: [
           sharedPrefsProvider.overrideWithValue(prefs),
           tokenStoreProvider.overrideWithValue(tokenStore),
           secretStoreProvider.overrideWithValue(secrets),
           deviceIdentityProvider.overrideWithValue(identity),
+          offlineDatabaseProvider.overrideWithValue(offlineDatabase),
         ],
       );
       appContainer = container;
+      tokenStore.onCleared.listen((_) async {
+        container.read(apiCacheFallbackPathsProvider.notifier).state = const {};
+        try {
+          await container.read(offlineStoreProvider).clearUserScopedData();
+        } catch (_) {}
+      });
 
       // Bring the encrypted fields of any in-flight purchase into memory before
       // the payment session can be constructed.

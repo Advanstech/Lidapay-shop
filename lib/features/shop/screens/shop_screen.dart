@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/feedback_views.dart';
 import '../../../core/widgets/product_image.dart';
@@ -131,6 +132,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         ? AppColors.darkScaffold
         : AppColors.lightScaffold;
     final cartCount = cart.valueOrNull?.itemCount ?? 0;
+    final pendingCartChanges =
+        ref.watch(pendingCartOperationsCountProvider).valueOrNull ?? 0;
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
 
     return Scaffold(
       body: RefreshIndicator(
@@ -159,6 +163,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                     padding: EdgeInsets.fromLTRB(20, topInset + 8, 20, 8),
                     child: _ShopTopBar(
                       cartItemCount: cartCount,
+                      pendingCartChanges: pendingCartChanges,
                       onBack: () => context.go(AppRoutes.home),
                       onOrdersTap: () => context.push('/shop/orders'),
                       onCartTap: () {
@@ -170,6 +175,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                 ),
               ),
             ),
+            if (!isOnline)
+              const SliverToBoxAdapter(child: _SavedCatalogNotice()),
             SliverToBoxAdapter(
               child: _ShopHeroCarousel(
                 slides: featuredList.isNotEmpty ? featuredList : [?heroProduct],
@@ -493,15 +500,53 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   }
 }
 
+class _SavedCatalogNotice extends StatelessWidget {
+  const _SavedCatalogNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      color: scheme.tertiaryContainer,
+      child: Row(
+        children: [
+          Icon(
+            Icons.inventory_2_outlined,
+            size: 16,
+            color: scheme.onTertiaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Saved catalog — prices and stock will be confirmed online.',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onTertiaryContainer,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ShopTopBar extends StatelessWidget {
   const _ShopTopBar({
     required this.cartItemCount,
+    required this.pendingCartChanges,
     required this.onBack,
     required this.onCartTap,
     required this.onOrdersTap,
   });
 
   final int cartItemCount;
+  final int pendingCartChanges;
   final VoidCallback onBack;
   final VoidCallback onCartTap;
   final VoidCallback onOrdersTap;
@@ -552,9 +597,15 @@ class _ShopTopBar extends StatelessWidget {
             shape: BoxShape.circle,
           ),
           child: IconButton(
+            tooltip: pendingCartChanges > 0
+                ? 'Cart — changes pending sync'
+                : 'Cart',
             onPressed: onCartTap,
             icon: Badge(
               isLabelVisible: cartItemCount > 0,
+              backgroundColor: pendingCartChanges > 0
+                  ? Colors.orange.shade700
+                  : null,
               label: Text('$cartItemCount'),
               child: const Icon(
                 Icons.shopping_cart_outlined,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
@@ -69,6 +70,12 @@ Future<void> _payPendingOrder(
   ShopOrder order, {
   PaymentMethod initialMethod = PaymentMethod.mobileMoney,
 }) async {
+  if (!ref.read(connectivityServiceProvider).isOnline) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Payments require an internet connection.')),
+    );
+    return;
+  }
   final user = ref.read(authSessionProvider)?.user;
   final amountLabel = _amount(order.currency, order.total);
   final summary =
@@ -742,6 +749,7 @@ class _OrderDetailSheet extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final trackingAsync = ref.watch(orderTrackingProvider(order.id));
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
     // The list row is a snapshot from when the screen loaded; the tracking
     // poll is the live source for courier status, carrier and tracking number.
     final liveTracking = trackingAsync.valueOrNull;
@@ -806,6 +814,10 @@ class _OrderDetailSheet extends ConsumerWidget {
               ],
             ),
             const Divider(height: 28),
+            if (!isOnline) ...[
+              const _OfflineOrderNotice(),
+              const SizedBox(height: 16),
+            ],
             const Text(
               'Delivery Tracking',
               style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
@@ -1110,7 +1122,9 @@ class _OrderDetailSheet extends ConsumerWidget {
                   color: Colors.white,
                   size: 18,
                 ),
-                onPressed: () => _payPendingOrder(context, ref, order),
+                onPressed: isOnline
+                    ? () => _payPendingOrder(context, ref, order)
+                    : null,
               ),
             ],
             if (order.canBeCancelled) ...[
@@ -1123,7 +1137,7 @@ class _OrderDetailSheet extends ConsumerWidget {
                   side: BorderSide(color: scheme.error),
                   minimumSize: const Size.fromHeight(48),
                 ),
-                onPressed: () => _confirmCancel(context, ref),
+                onPressed: isOnline ? () => _confirmCancel(context, ref) : null,
               ),
             ],
           ],
@@ -1199,6 +1213,43 @@ class _OrderTotalRow extends StatelessWidget {
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: emphasized ? FontWeight.w900 : FontWeight.w700,
               color: emphasized ? AppColors.primary : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OfflineOrderNotice extends StatelessWidget {
+  const _OfflineOrderNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.cloud_off_outlined,
+            size: 17,
+            color: scheme.onTertiaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Saved order snapshot — live tracking, payment, and cancellation need internet.',
+              style: TextStyle(
+                color: scheme.onTertiaryContainer,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

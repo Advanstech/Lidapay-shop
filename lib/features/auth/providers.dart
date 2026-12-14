@@ -7,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/token_store.dart';
 import '../../core/notifications/push_notification_service.dart';
+import '../../core/offline/providers.dart';
 import 'data/auth_models.dart';
 import 'data/auth_repository.dart';
 import 'data/remote_auth_repository.dart';
@@ -31,8 +32,13 @@ final authSessionProvider = StateNotifierProvider<AuthNotifier, AuthSession?>((
         ref.read(pushNotificationServiceProvider).currentToken,
     onAuthenticated: () =>
         ref.read(pushNotificationServiceProvider).syncDeviceToken(),
-    onLoggingOut: () =>
+    onLoggingOut: () async {
+      ref.read(apiCacheFallbackPathsProvider.notifier).state = const {};
+      unawaited(
         ref.read(pushNotificationServiceProvider).unregisterCurrentToken(),
+      );
+      await ref.read(offlineStoreProvider).clearUserScopedData();
+    },
   );
 });
 
@@ -280,8 +286,7 @@ class AuthNotifier extends StateNotifier<AuthSession?> {
   Future<void> resendEmailVerification() async {
     final last = _emailVerificationSentAt;
     if (last != null) {
-      final wait =
-          _emailVerificationCooldown - DateTime.now().difference(last);
+      final wait = _emailVerificationCooldown - DateTime.now().difference(last);
       if (wait > Duration.zero) {
         throw ApiException(
           'Verification email was just sent. Please wait ${wait.inSeconds}s '
@@ -315,10 +320,8 @@ class AuthNotifier extends StateNotifier<AuthSession?> {
   Future<void> confirmPasswordReset({
     required String token,
     required String newPassword,
-  }) => _repository.confirmPasswordReset(
-    token: token,
-    newPassword: newPassword,
-  );
+  }) =>
+      _repository.confirmPasswordReset(token: token, newPassword: newPassword);
 
   /// PUT /api/v1/users/change-password — emails a verification link; the
   /// change lands only after the link's token is confirmed.

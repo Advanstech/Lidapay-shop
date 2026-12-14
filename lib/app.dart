@@ -4,10 +4,14 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import 'core/deep_links.dart';
 import 'core/network/connectivity_service.dart';
+import 'core/network/token_store.dart';
 import 'core/notifications/push_notification_service.dart';
+import 'core/offline/offline_identity.dart';
+import 'core/offline/providers.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
@@ -51,6 +55,18 @@ class LidapayScrollBehavior extends MaterialScrollBehavior {
     // BouncingScrollPhysics handles overscroll elastically; no glow overlay.
     return child;
   }
+}
+
+String _savedDataLabel(DateTime? fetchedAt) {
+  if (fetchedAt == null) return '';
+  final local = fetchedAt.toLocal();
+  final now = DateTime.now();
+  final sameDay =
+      local.year == now.year &&
+      local.month == now.month &&
+      local.day == now.day;
+  final format = sameDay ? DateFormat.jm() : DateFormat('MMM d, h:mm a');
+  return ' as of ${format.format(local)}';
 }
 
 class LidapayApp extends ConsumerStatefulWidget {
@@ -135,17 +151,53 @@ class _LidapayAppState extends ConsumerState<LidapayApp>
     }
   }
 
+  /// A permanently rejected cart edit is dropped from the outbox, so the reason
+  /// has to reach the customer or the change just vanishes. Read once, when
+  /// the pending count settles, and shown by the cart screen until dismissed.
+  Future<void> _surfaceCartSyncRejection() async {
+    try {
+      final message = await ref
+          .read(offlineStoreProvider)
+          .takeCartSyncError(offlineUserScope(ref.read(tokenStoreProvider)));
+      if (message != null && mounted) {
+        ref.read(cartSyncNoticeProvider.notifier).state = message;
+      }
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
+    final latestCacheFallbackAt = ref.watch(
+      apiCacheFallbackPathsProvider.select((paths) {
+        DateTime? latest;
+        for (final fetchedAt in paths.values) {
+          if (latest == null || fetchedAt.isAfter(latest)) latest = fetchedAt;
+        }
+        return latest;
+      }),
+    );
+    final cacheFallbackActive = latestCacheFallbackAt != null;
     final hasSession = ref.watch(hasSessionProvider);
+    ref.watch(shopOfflineSyncServiceProvider);
     if (hasSession) {
       // Keep background polling active across all tabs/screens while any
       // recipient decision is in flight.
       ref.watch(pendingRecipientTopupsProvider);
     }
+
+    ref.listen<AsyncValue<int>>(pendingCartOperationsCountProvider, (
+      previous,
+      next,
+    ) {
+      final wasPending = (previous?.valueOrNull ?? 0) > 0;
+      if (wasPending && (next.valueOrNull ?? 0) == 0) {
+        ref.invalidate(cartProvider);
+        unawaited(_surfaceCartSyncRejection());
+      }
+    });
 
     ref.listen<TopupOrderStatus?>(recentlySettledTopupProvider, (_, next) {
       if (next == null) return;
@@ -215,14 +267,15 @@ class _LidapayAppState extends ConsumerState<LidapayApp>
             ),
           );
 
-          if (isOnline) return content;
+          final showSavedDataBanner = !isOnline || cacheFallbackActive;
+          if (!showSavedDataBanner) return content;
 
-          // Non-blocking offline awareness banner
+          // Non-blocking offline/stale-data awareness banner
           return Column(
             children: [
               Expanded(child: content),
               Material(
-                color: Colors.red.shade800,
+                color: isOnline ? Colors.orange.shade900 : Colors.red.shade800,
                 child: SafeArea(
                   top: false,
                   child: Padding(
@@ -232,19 +285,27 @@ class _LidapayAppState extends ConsumerState<LidapayApp>
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: const [
+                      children: [
                         Icon(
-                          Icons.wifi_off_rounded,
+                          isOnline
+                              ? Icons.cloud_off_outlined
+                              : Icons.wifi_off_rounded,
                           size: 16,
                           color: Colors.white,
                         ),
-                        SizedBox(width: 8),
-                        Text(
-                          'No internet connection. Waiting for network…',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isOnline
+                                ? 'Live service unavailable — saved data${_savedDataLabel(latestCacheFallbackAt)} shown where possible.'
+                                : 'Offline — saved data${_savedDataLabel(latestCacheFallbackAt)} shown where possible. Payments and live updates are unavailable.',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],

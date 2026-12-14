@@ -64,8 +64,12 @@ class RemoteDashboardRepository implements DashboardRepository {
             data['balance'] ?? data['amount'] ?? data['walletBalance'] ?? 0,
         'currency': data['currency'] ?? 'GHS',
       };
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 || e.outcomeUnknown) rethrow;
+      return null;
     } catch (_) {
-      // Any failure here leaves the wallet card degraded — never fatal.
+      // Malformed account payloads leave the wallet card degraded; a network
+      // failure above propagates so offline mode does not invent a zero balance.
       return null;
     }
   }
@@ -73,6 +77,7 @@ class RemoteDashboardRepository implements DashboardRepository {
   Future<double> _fetchLidaValueUnits() async {
     // `lida-value-wallet/balance` is the spec's fallback pair for the main
     // route — both return the same loosely-shaped balance object.
+    ApiException? transportError;
     for (final path in const [
       ApiEndpoints.lidaValueBalance,
       ApiEndpoints.lidaValueBalanceFallback,
@@ -95,15 +100,18 @@ class RemoteDashboardRepository implements DashboardRepository {
         }
       } on ApiException catch (e) {
         if (e.statusCode == 401) rethrow;
+        if (e.outcomeUnknown) transportError ??= e;
         continue;
       }
     }
+    if (transportError != null) throw transportError;
     return 0;
   }
 
   Future<int> _fetchPoints() async {
     // users/points answers a bare number; lidapoints/balance is the richer
     // rewards endpoint — use whichever succeeds first.
+    ApiException? transportError;
     for (final path in const [
       ApiEndpoints.lidapointsBalance,
       ApiEndpoints.points,
@@ -112,9 +120,11 @@ class RemoteDashboardRepository implements DashboardRepository {
         return _asPoints(await _api.getRaw(path));
       } on ApiException catch (e) {
         if (e.statusCode == 401) rethrow;
+        if (e.outcomeUnknown) transportError ??= e;
         continue;
       }
     }
+    if (transportError != null) throw transportError;
     return 0;
   }
 

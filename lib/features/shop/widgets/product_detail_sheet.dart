@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
@@ -158,8 +159,15 @@ class _ProductDetailSheetState extends ConsumerState<ProductDetailSheet> {
       return;
     }
     Navigator.of(context).pop();
+    final offline = !ref.read(connectivityServiceProvider).isOnline;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${product.name} ×$_quantity added to cart')),
+      SnackBar(
+        content: Text(
+          offline
+              ? '${product.name} ×$_quantity saved offline — it will sync when you reconnect'
+              : '${product.name} ×$_quantity added to cart',
+        ),
+      ),
     );
   }
 

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/app_constants.dart';
@@ -32,9 +34,24 @@ class ConnectivityService {
   ConnectivityService({Connectivity? connectivity, ReachabilityProbe? probe})
     : _connectivity = connectivity ?? Connectivity(),
       _probe = probe ?? _probeApi {
+    _detectSimulator();
     _subscription = _connectivity.onConnectivityChanged.listen(_handleResults);
-    // Initial check
-    _connectivity.checkConnectivity().then(_handleResults).catchError((_) {});
+    // Initial check - defer to allow simulator detection to complete
+    Future.delayed(const Duration(milliseconds: 100), () {
+      _connectivity.checkConnectivity().then(_handleResults).catchError((_) {});
+    });
+  }
+
+  Future<void> _detectSimulator() async {
+    if (kIsWeb || !Platform.isIOS) return;
+    try {
+      final info = await DeviceInfoPlugin().iosInfo;
+      _isSimulator = !info.isPhysicalDevice;
+      if (_isSimulator && kDebugMode) {
+        debugPrint('ConnectivityService: iOS simulator detected, forcing online');
+        _setOnline(true);
+      }
+    } catch (_) {}
   }
 
   /// How long an answered API call keeps the app counted as online without
@@ -53,6 +70,7 @@ class ConnectivityService {
   bool _platformOnline = true;
   bool _isOnline = true;
   bool _probing = false;
+  bool _isSimulator = false;
   DateTime? _lastApiReach;
   Timer? _recheck;
 
@@ -76,6 +94,27 @@ class ConnectivityService {
 
   Future<void> _evaluate() async {
     _recheck?.cancel();
+    // iOS simulators often report ConnectivityResult.none even with internet.
+    // Trust the API probe instead of the OS radio on simulators.
+    if (_isSimulator) {
+      if (_apiRecentlyReached) {
+        _setOnline(true);
+        _scheduleRecheck();
+        return;
+      }
+      if (_probing) return;
+      _probing = true;
+      final reachable = await _probe();
+      _probing = false;
+      if (reachable) {
+        _lastApiReach = DateTime.now();
+        _setOnline(true);
+        _scheduleRecheck();
+      } else {
+        _setOnline(false);
+      }
+      return;
+    }
     if (_platformOnline) {
       _setOnline(true);
       return;

@@ -6,8 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/api_endpoints.dart';
 import '../../core/network/api_exception.dart';
+import '../../core/network/connectivity_service.dart';
 import '../../core/network/token_store.dart';
+import '../../core/offline/offline_identity.dart';
+import '../../core/offline/providers.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/url_guard.dart';
 import '../auth/data/auth_models.dart';
@@ -125,6 +129,15 @@ final paymentSessionProvider =
         ref.watch(servicesRepositoryProvider),
         ref.watch(checkoutLauncherProvider),
         () => ref.read(authSessionProvider)?.user,
+        isOffline: () => !ref.read(connectivityServiceProvider).isOnline,
+        onShopOrderPaid: () async {
+          await ref
+              .read(offlineStoreProvider)
+              .deleteApiCacheForPath(
+                userScope: offlineUserScope(ref.read(tokenStoreProvider)),
+                pathPrefix: ApiEndpoints.shopOrders,
+              );
+        },
       );
     });
 
@@ -140,7 +153,11 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
     int gtPayPollAttempts = 15,
     Duration gtPayPollDelay = const Duration(seconds: 4),
     Duration gtPayExpireAfter = const Duration(minutes: 5),
-  }) : _queryAttempts = queryAttempts,
+    bool Function()? isOffline,
+    Future<void> Function()? onShopOrderPaid,
+  }) : _isOffline = isOffline,
+       _onShopOrderPaid = onShopOrderPaid,
+       _queryAttempts = queryAttempts,
        _queryDelay = queryDelay,
        _gtPayPollAttempts = gtPayPollAttempts,
        _gtPayPollDelay = gtPayPollDelay,
@@ -163,6 +180,8 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
   final ServicesRepository _services;
   final CheckoutLauncher _launchCheckout;
   final UserProfile? Function() _currentUser;
+  final bool Function()? _isOffline;
+  final Future<void> Function()? _onShopOrderPaid;
 
   PendingPayment? _pending;
   Future<void>? _verifying;
@@ -184,6 +203,15 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
     PaymentMethod method = PaymentMethod.card,
     String? momoNumber,
   }) async {
+    if (_isOffline?.call() ?? false) {
+      if (mounted) {
+        state = const PaymentSessionState(
+          phase: PaymentPhase.failed,
+          message: 'Payments require an internet connection.',
+        );
+      }
+      return false;
+    }
     final user = _currentUser();
     if (user == null) {
       if (mounted) {
@@ -712,6 +740,9 @@ class PaymentSessionNotifier extends StateNotifier<PaymentSessionState> {
     }
     try {
       if (pending.kind == PendingPaymentKind.shopOrder) {
+        try {
+          await _onShopOrderPaid?.call();
+        } catch (_) {}
         await _store.clear();
         _pending = null;
         if (mounted) {

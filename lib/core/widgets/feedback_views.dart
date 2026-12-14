@@ -46,10 +46,8 @@ class ErrorView extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   message,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    height: 1.45,
-                  ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: scheme.onSurfaceVariant, height: 1.45),
                   textAlign: TextAlign.center,
                 ),
                 if (onRetry != null) ...[
@@ -68,6 +66,49 @@ class ErrorView extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class OfflineDataNotice extends StatelessWidget {
+  const OfflineDataNotice({
+    super.key,
+    required this.message,
+    this.icon = Icons.cloud_off_outlined,
+    this.margin = const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+  });
+
+  final String message;
+  final IconData icon;
+  final EdgeInsetsGeometry margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: margin,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: scheme.onTertiaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: scheme.onTertiaryContainer,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

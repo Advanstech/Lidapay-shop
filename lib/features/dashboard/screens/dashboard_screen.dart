@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/feedback_views.dart';
@@ -69,6 +70,7 @@ class DashboardScreen extends ConsumerWidget {
     final wallet = ref.watch(walletSummaryProvider);
     final transactions = ref.watch(recentTransactionsProvider);
     final deals = ref.watch(flashDealsProvider);
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
 
     final loading =
         wallet is AsyncLoading ||
@@ -123,6 +125,13 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
+            if (!isOnline)
+              const SliverToBoxAdapter(
+                child: OfflineDataNotice(
+                  message: 'Saved balances and activity — reconnect for current totals.',
+                  icon: Icons.account_balance_wallet_outlined,
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),

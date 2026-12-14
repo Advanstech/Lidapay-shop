@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -113,6 +114,7 @@ class NotificationsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notifications = ref.watch(notificationsProvider);
     final unread = ref.watch(unreadNotificationsProvider);
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
 
     return Scaffold(
       body: Column(
@@ -122,6 +124,11 @@ class NotificationsScreen extends ConsumerWidget {
             onBack: () => context.pop(),
             onMarkAll: unread == 0 ? null : () => _markAllRead(ref),
           ),
+          if (!isOnline)
+            const OfflineDataNotice(
+              message: 'Saved notifications — server changes will appear after reconnecting.',
+              icon: Icons.notifications_none_rounded,
+            ),
           const PendingRecipientDecisionsBanner(),
           Expanded(
             child: notifications.when(

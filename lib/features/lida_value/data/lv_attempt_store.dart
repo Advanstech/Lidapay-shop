@@ -53,11 +53,19 @@ class LvAttempt {
       (this.amount - amount).abs() < 0.01;
 
   Map<String, dynamic> toJson() => {
-    'draft': draft.toJson(),
+    'draft': _persistableDraft(),
     'serviceType': serviceType,
     if (debitReference != null) 'debitReference': debitReference,
     'updatedAt': updatedAt.toIso8601String(),
   };
+
+  /// [PendingPaymentStore] keeps the verification token and the payer's MoMo
+  /// number in the Keystore/Keychain; this record lives in plaintext prefs, so
+  /// those two are stripped. Delivery is resumed from `params` alone.
+  Map<String, dynamic> _persistableDraft() =>
+      Map<String, dynamic>.from(draft.toJson())
+        ..remove('token')
+        ..remove('momoNumber');
 
   static LvAttempt? fromJson(Map<String, dynamic> json) {
     final draft = json['draft'];

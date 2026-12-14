@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,11 @@ import 'package:uuid/uuid.dart';
 import '../constants/app_constants.dart';
 import '../device/device_identity.dart';
 import '../notifications/push_notification_service.dart';
+import '../offline/offline_identity.dart';
+import '../offline/offline_store.dart';
+import '../offline/providers.dart';
+import 'api_cache_key.dart';
+import 'api_cache_policy.dart';
 import 'api_endpoints.dart';
 import 'api_exception.dart';
 import 'connectivity_service.dart';
@@ -22,6 +29,10 @@ class ApiClient {
     this.deviceIdentity,
     this.deviceTokenProvider,
     this.onReachable,
+    this.offlineStore,
+    this.isOffline,
+    this.onCacheFallback,
+    this.onFreshResponse,
   }) : _dio = dio ?? _buildDio(),
        _refreshDio = refreshDio ?? _buildDio() {
     _dio.interceptors.add(
@@ -130,6 +141,11 @@ class ApiClient {
   /// banner can trust real traffic over the OS radio report.
   final VoidCallback? onReachable;
 
+  final OfflineStore? offlineStore;
+  final bool Function()? isOffline;
+  final void Function(String path, DateTime fetchedAt)? onCacheFallback;
+  final void Function(String path)? onFreshResponse;
+
   Future<String?>? _refreshing;
 
   static const _uuid = Uuid();
@@ -152,22 +168,23 @@ class ApiClient {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
-  }) async => _request(
-    () =>
-        _dio.get<Map<String, dynamic>>(path, queryParameters: queryParameters),
-  );
+  }) async =>
+      _mapResponse(await getRaw(path, queryParameters: queryParameters));
 
   /// For endpoints whose response body is not a JSON object
   /// (e.g. GET /users/points returns a bare number).
   Future<dynamic> getRaw(
     String path, {
     Map<String, dynamic>? queryParameters,
-  }) async => _requestRaw(
-    () => _dio.get<dynamic>(path, queryParameters: queryParameters),
+  }) => _requestWithCache(
+    method: 'GET',
+    path: path,
+    queryParameters: queryParameters,
+    call: () => _dio.get<dynamic>(path, queryParameters: queryParameters),
   );
 
   Future<Map<String, dynamic>> post(String path, {Object? body}) async =>
-      _request(() => _dio.post<Map<String, dynamic>>(path, data: body));
+      _mapResponse(await postRaw(path, body: body));
 
   /// For POST endpoints whose response body is not a JSON object
   /// (e.g. POST /internet/bundlelist returns a bare array).
@@ -175,36 +192,275 @@ class ApiClient {
     String path, {
     Object? body,
     Map<String, dynamic>? headers,
-  }) async => _requestRaw(
-    () => _dio.post<dynamic>(
-      path,
-      data: body,
-      options: headers == null ? null : Options(headers: headers),
-    ),
-  );
+  }) async {
+    final response = await _requestWithCache(
+      method: 'POST',
+      path: path,
+      body: body,
+      call: () => _dio.post<dynamic>(
+        path,
+        data: body,
+        options: headers == null ? null : Options(headers: headers),
+      ),
+    );
+    await _afterSuccessfulMutation('POST', path, response);
+    return response;
+  }
 
-  Future<dynamic> putRaw(String path, {Object? body}) async =>
-      _requestRaw(() => _dio.put<dynamic>(path, data: body));
+  Future<dynamic> putRaw(String path, {Object? body}) async {
+    final response = await _requestWithCache(
+      method: 'PUT',
+      path: path,
+      body: body,
+      call: () => _dio.put<dynamic>(path, data: body),
+    );
+    await _afterSuccessfulMutation('PUT', path, response);
+    return response;
+  }
 
   Future<Map<String, dynamic>> put(String path, {Object? body}) async =>
-      _request(() => _dio.put<Map<String, dynamic>>(path, data: body));
+      _mapResponse(await putRaw(path, body: body));
 
   Future<Map<String, dynamic>> delete(String path, {Object? body}) async =>
-      _request(() => _dio.delete<Map<String, dynamic>>(path, data: body));
+      _mapResponse(await deleteRaw(path, body: body));
 
   /// DELETE endpoints sometimes answer with a plain acknowledgement string.
-  Future<dynamic> deleteRaw(String path, {Object? body}) async =>
-      _requestRaw(() => _dio.delete<dynamic>(path, data: body));
-
-  Future<Map<String, dynamic>> _request(
-    Future<Response<Map<String, dynamic>>> Function() call,
-  ) async {
-    final raw = await _requestRaw(
-      () => call().then((r) => r as Response<dynamic>),
+  Future<dynamic> deleteRaw(String path, {Object? body}) async {
+    final response = await _requestWithCache(
+      method: 'DELETE',
+      path: path,
+      body: body,
+      call: () => _dio.delete<dynamic>(path, data: body),
     );
+    await _afterSuccessfulMutation('DELETE', path, response);
+    return response;
+  }
+
+  Map<String, dynamic> _mapResponse(dynamic raw) {
     if (raw is Map<String, dynamic>) return raw;
     if (raw == null) return <String, dynamic>{};
     return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<dynamic> _requestWithCache({
+    required String method,
+    required String path,
+    required Future<Response<dynamic>> Function() call,
+    Map<String, dynamic>? queryParameters,
+    Object? body,
+  }) async {
+    final policy = ApiCachePolicy.forRequest(method, path);
+    if (policy == null && (isOffline?.call() ?? false)) {
+      throw const ApiException(
+        'You are offline. Reconnect to use live balances, payments, quotes, and account changes.',
+        outcomeUnknown: true,
+      );
+    }
+    final store = offlineStore;
+    String? cacheKey;
+    String? userScope;
+    if (policy != null && store != null) {
+      userScope = apiCacheUserScope(policy, tokenStore);
+      cacheKey = buildApiCacheKey(
+        method: method,
+        path: path,
+        userScope: userScope,
+        queryParameters: queryParameters,
+        body: body,
+      );
+      if (isOffline?.call() ?? false) {
+        final cached = await _readCachedBody(cacheKey, allowExpired: true);
+        if (cached.found) {
+          onCacheFallback?.call(path, cached.fetchedAt ?? DateTime.now());
+          return cached.value;
+        }
+      }
+    }
+
+    try {
+      final response = await _requestRaw(call);
+      onFreshResponse?.call(path);
+      if (policy != null && store != null && cacheKey != null) {
+        await _writeCachedBody(
+          cacheKey: cacheKey,
+          userScope: userScope!,
+          path: path,
+          body: response,
+          freshFor: policy.freshFor,
+        );
+      }
+      return response;
+    } on ApiException catch (error) {
+      if (cacheKey != null && _canUseCacheAfter(error)) {
+        final cached = await _readCachedBody(cacheKey);
+        if (cached.found) {
+          onCacheFallback?.call(path, cached.fetchedAt ?? DateTime.now());
+          return cached.value;
+        }
+      }
+      rethrow;
+    }
+  }
+
+  bool _canUseCacheAfter(ApiException error) {
+    if (error.outcomeUnknown) return true;
+    final status = error.statusCode;
+    return status != null && status >= 500;
+  }
+
+  Future<({bool found, Object? value, DateTime? fetchedAt})> _readCachedBody(
+    String cacheKey, {
+    bool allowExpired = false,
+  }) async {
+    try {
+      final row = await offlineStore?.readApiCache(cacheKey);
+      if (row == null) return (found: false, value: null, fetchedAt: null);
+      final expiresAt = row.expiresAt;
+      if (!allowExpired &&
+          expiresAt != null &&
+          expiresAt <= DateTime.now().millisecondsSinceEpoch) {
+        return (found: false, value: null, fetchedAt: null);
+      }
+      return (
+        found: true,
+        value: jsonDecode(row.body),
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(row.fetchedAt),
+      );
+    } catch (_) {
+      return (found: false, value: null, fetchedAt: null);
+    }
+  }
+
+  Future<void> _writeCachedBody({
+    required String cacheKey,
+    required String userScope,
+    required String path,
+    required Object? body,
+    required Duration freshFor,
+  }) async {
+    try {
+      await offlineStore?.writeApiCache(
+        cacheKey: cacheKey,
+        userScope: userScope,
+        path: path,
+        body: body,
+        freshFor: freshFor,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _afterSuccessfulMutation(
+    String method,
+    String path,
+    Object? response,
+  ) async {
+    final store = offlineStore;
+    if (store == null) return;
+    if (method == 'POST' && ApiCachePolicy.forRequest('POST', path) != null) {
+      return;
+    }
+    final scope = offlineUserScope(tokenStore);
+    try {
+      if (path == ApiEndpoints.shopCartAdd ||
+          path == ApiEndpoints.shopCartUpdate ||
+          path == ApiEndpoints.shopCartRemove ||
+          path == ApiEndpoints.shopCartClear) {
+        await _writeCartSnapshot(store, scope, response);
+        return;
+      }
+      if (path == ApiEndpoints.shopCheckout) {
+        await _invalidateUserPaths(store, scope, [
+          ApiEndpoints.shopCart,
+          ApiEndpoints.shopOrders,
+        ]);
+        return;
+      }
+      if (path.startsWith('${ApiEndpoints.shopOrders}/') &&
+          path.endsWith('/cancel')) {
+        await _invalidateUserPaths(store, scope, [ApiEndpoints.shopOrders]);
+        return;
+      }
+      if (path == ApiEndpoints.updateProfile) {
+        await _invalidateUserPaths(store, scope, [
+          ApiEndpoints.profile,
+          ApiEndpoints.wallet,
+          ApiEndpoints.userAccount,
+        ]);
+        return;
+      }
+      if (path.startsWith(ApiEndpoints.notifications)) {
+        await _invalidateUserPaths(store, scope, [ApiEndpoints.notifications]);
+        return;
+      }
+      if (_isAccountAffectingMutation(path)) {
+        await _invalidateUserPaths(store, scope, [
+          ApiEndpoints.wallet,
+          ApiEndpoints.userAccount,
+          ApiEndpoints.points,
+          ApiEndpoints.transactions,
+          '/api/v1/lida-value',
+          '/api/v1/lida-value-wallet',
+          '/api/v1/lidapoints',
+          ApiEndpoints.affiliateSummary,
+          '/api/v1/recipient-decisions/',
+          '/api/v1/topups/',
+          '/api/v1/transaction-status/',
+        ]);
+      }
+    } catch (_) {}
+  }
+
+  bool _isAccountAffectingMutation(String path) {
+    if (const {
+      ApiEndpoints.airtimeTopup,
+      ApiEndpoints.internetBuydata,
+      ApiEndpoints.reloadlyRecharge,
+      ApiEndpoints.reloadlyDataBuy,
+      ApiEndpoints.advansisInitiate,
+      ApiEndpoints.advansisQuery,
+      ApiEndpoints.gtPayPay,
+      ApiEndpoints.gtPayQuery,
+      ApiEndpoints.gtPayStatus,
+      ApiEndpoints.lidaValueUse,
+      ApiEndpoints.lidaValueSend,
+      ApiEndpoints.lidaValueSell,
+      ApiEndpoints.lidaValueConvert,
+    }.contains(path)) {
+      return true;
+    }
+    if (ApiEndpoints.lidapointsRedeemConfirm.contains(path)) return true;
+    return path.startsWith('/api/v1/recipient-decisions/') &&
+        path.endsWith('/respond');
+  }
+
+  Future<void> _writeCartSnapshot(
+    OfflineStore store,
+    String scope,
+    Object? response,
+  ) async {
+    if (response == null) return;
+    final policy = ApiCachePolicy.forRequest('GET', ApiEndpoints.shopCart);
+    await store.writeApiCache(
+      cacheKey: buildApiCacheKey(
+        method: 'GET',
+        path: ApiEndpoints.shopCart,
+        userScope: scope,
+      ),
+      userScope: scope,
+      path: ApiEndpoints.shopCart,
+      body: response,
+      freshFor: policy?.freshFor ?? const Duration(minutes: 10),
+    );
+  }
+
+  Future<void> _invalidateUserPaths(
+    OfflineStore store,
+    String scope,
+    List<String> pathPrefixes,
+  ) async {
+    for (final prefix in pathPrefixes) {
+      await store.deleteApiCacheForPath(userScope: scope, pathPrefix: prefix);
+    }
   }
 
   Future<dynamic> _requestRaw(Future<Response<dynamic>> Function() call) async {
@@ -287,5 +543,17 @@ final apiClientProvider = Provider<ApiClient>((ref) {
     deviceTokenProvider: () =>
         ref.read(pushNotificationServiceProvider).currentToken,
     onReachable: () => ref.read(connectivityServiceProvider).reportReachable(),
+    offlineStore: ref.watch(offlineStoreProvider),
+    isOffline: () => !ref.read(connectivityServiceProvider).isOnline,
+    onCacheFallback: (path, fetchedAt) {
+      final notifier = ref.read(apiCacheFallbackPathsProvider.notifier);
+      notifier.state = {...notifier.state, path: fetchedAt};
+    },
+    onFreshResponse: (path) {
+      final notifier = ref.read(apiCacheFallbackPathsProvider.notifier);
+      if (notifier.state.containsKey(path)) {
+        notifier.state = {...notifier.state}..remove(path);
+      }
+    },
   );
 });

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -65,6 +66,7 @@ class HistoryScreen extends ConsumerWidget {
     final activeFilter = history.valueOrNull?.filter ?? const HistoryFilter();
     final userPhone =
         ref.watch(authSessionProvider)?.user.phoneNumber ?? '0244588584';
+    final isOnline = ref.watch(isOnlineProvider).valueOrNull ?? true;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -152,6 +154,13 @@ class HistoryScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
+                if (!isOnline)
+                  const SliverToBoxAdapter(
+                    child: OfflineDataNotice(
+                      message: 'Saved transaction history — new activity may be missing.',
+                      icon: Icons.receipt_long_outlined,
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: _ActivityHeroStats(
                     moneyIn: moneyIn,
@@ -243,7 +252,9 @@ class HistoryScreen extends ConsumerWidget {
                                     Icons.refresh_rounded,
                                     size: 18,
                                   ),
-                                  label: const Text('Couldn’t load more — retry'),
+                                  label: const Text(
+                                    'Couldn’t load more — retry',
+                                  ),
                                 ),
                               ),
                             );

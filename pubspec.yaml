@@ -23,6 +23,11 @@ environment:
   # material_ui / cupertino_ui were extracted from the SDK in Flutter 3.47.
   flutter: ">=3.47.0"
 
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
+
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
 # consider running `flutter pub upgrade --major-versions`. Alternatively,
@@ -78,12 +83,18 @@ dependencies:
 
   material_ui: any
   cupertino_ui: any
+  drift: 2.35.4
+  drift_flutter: 0.3.1
+  sqlite3: 3.9.2
+  path_provider: 2.1.6
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
+  drift_dev: 2.35.3
+  build_runner: 2.17.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

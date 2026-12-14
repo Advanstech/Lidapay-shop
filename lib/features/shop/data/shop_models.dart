@@ -16,6 +16,14 @@ class ShopCategory extends Equatable {
   /// Material icon key resolved in the UI layer; the API returns a name.
   final String icon;
 
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'icon': icon};
+
+  factory ShopCategory.fromJson(Map<String, dynamic> json) => ShopCategory(
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    icon: json['icon']?.toString() ?? 'category',
+  );
+
   @override
   List<Object?> get props => [id, name];
 }
@@ -88,6 +96,58 @@ class ShopProduct extends Equatable {
       ? 0
       : ((1 - price / oldPrice!) * 100).round();
 
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'categoryId': categoryId,
+    'price': price,
+    'oldPrice': oldPrice,
+    'currency': currency,
+    'imageAsset': imageAsset,
+    'images': images,
+    'description': description,
+    'stock': stock,
+    'rating': rating,
+    'sold': sold,
+    'isFeatured': isFeatured,
+    'brand': brand,
+    'partnerName': partnerName,
+    'partnerId': partnerId,
+    'partnerLocationId': partnerLocationId,
+    'sku': sku,
+    'attributes': attributes,
+    'weightKg': weightKg,
+  };
+
+  factory ShopProduct.fromJson(Map<String, dynamic> json) => ShopProduct(
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    categoryId: json['categoryId']?.toString() ?? '',
+    price: (json['price'] as num?)?.toDouble() ?? 0,
+    oldPrice: (json['oldPrice'] as num?)?.toDouble(),
+    currency: json['currency']?.toString() ?? 'GHS',
+    imageAsset: json['imageAsset']?.toString() ?? '',
+    images:
+        (json['images'] as List?)?.map((value) => value.toString()).toList() ??
+        const [],
+    description: json['description']?.toString() ?? '',
+    stock: (json['stock'] as num?)?.toInt() ?? 0,
+    rating: (json['rating'] as num?)?.toDouble() ?? 0,
+    sold: (json['sold'] as num?)?.toInt() ?? 0,
+    isFeatured: json['isFeatured'] == true,
+    brand: json['brand']?.toString() ?? '',
+    partnerName: json['partnerName']?.toString() ?? '',
+    partnerId: json['partnerId']?.toString(),
+    partnerLocationId: json['partnerLocationId']?.toString(),
+    sku: json['sku']?.toString() ?? '',
+    attributes:
+        (json['attributes'] as Map?)?.map(
+          (key, value) => MapEntry(key.toString(), value.toString()),
+        ) ??
+        const {},
+    weightKg: (json['weightKg'] as num?)?.toDouble(),
+  );
+
   @override
   List<Object?> get props => [id, name, categoryId, price, oldPrice];
 }
@@ -100,6 +160,18 @@ class CartItem extends Equatable {
   final int quantity;
 
   double get lineTotal => product.price * quantity;
+
+  Map<String, dynamic> toJson() => {
+    'product': product.toJson(),
+    'quantity': quantity,
+  };
+
+  factory CartItem.fromJson(Map<String, dynamic> json) => CartItem(
+    product: ShopProduct.fromJson(
+      Map<String, dynamic>.from(json['product'] as Map? ?? const {}),
+    ),
+    quantity: (json['quantity'] as num?)?.toInt() ?? 0,
+  );
 
   @override
   List<Object?> get props => [product.id, quantity];
@@ -144,6 +216,27 @@ class Cart extends Equatable {
     }
     return null;
   }
+
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'itemCount': _itemCount,
+    'subtotal': _subtotal,
+    'discount': _discount,
+    'total': _total,
+  };
+
+  factory Cart.fromJson(Map<String, dynamic> json) => Cart(
+    items:
+        (json['items'] as List?)
+            ?.whereType<Map>()
+            .map((item) => CartItem.fromJson(Map<String, dynamic>.from(item)))
+            .toList() ??
+        const [],
+    itemCount: (json['itemCount'] as num?)?.toInt(),
+    subtotal: (json['subtotal'] as num?)?.toDouble(),
+    discount: (json['discount'] as num?)?.toDouble(),
+    total: (json['total'] as num?)?.toDouble(),
+  );
 
   @override
   List<Object?> get props => [items];

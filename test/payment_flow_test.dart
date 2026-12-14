@@ -227,7 +227,7 @@ const _user = UserProfile(
 );
 
 Future<(PaymentSessionNotifier, _FakePaymentsRepository, _RecordingServices)>
-_session({List<PaymentQueryResult>? queue}) async {
+_session({List<PaymentQueryResult>? queue, bool offline = false}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final payments = _FakePaymentsRepository()..queue.addAll(queue ?? []);
@@ -242,6 +242,7 @@ _session({List<PaymentQueryResult>? queue}) async {
     queryDelay: Duration.zero,
     gtPayPollAttempts: 3,
     gtPayPollDelay: Duration.zero,
+    isOffline: () => offline,
   );
   return (notifier, payments, services);
 }
@@ -449,6 +450,20 @@ void main() {
   });
 
   group('payment session', () {
+    test(
+      'begin fails immediately while offline without initiating payment',
+      () async {
+        final (session, payments, services) = await _session(offline: true);
+
+        expect(await session.beginPayment(_ghanaAirtime()), isFalse);
+
+        expect(session.state.phase, PaymentPhase.failed);
+        expect(session.state.message, contains('internet connection'));
+        expect(payments.initiateBodies, isEmpty);
+        expect(services.calls, isEmpty);
+      },
+    );
+
     test(
       'begin persists + launches; return verifies and credits Ghana airtime',
       () async {
@@ -716,33 +731,35 @@ void main() {
       expect(services.calls, isEmpty);
     });
 
-    test('expired approval window stops polling and lands on timed-out',
-        () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final payments = _FakePaymentsRepository();
-      final services = _RecordingServices();
-      final session = PaymentSessionNotifier(
-        payments,
-        PendingPaymentStore(prefs),
-        services,
-        (_) async => true,
-        () => _user,
-        gtPayExpireAfter: Duration.zero,
-      );
-      final started = await session.beginPayment(
-        _ghanaAirtime(),
-        method: PaymentMethod.mobileMoney,
-        momoNumber: '0244000000',
-      );
-      expect(started, isTrue);
-      await pumpEventQueue();
-      expect(session.state.phase, PaymentPhase.awaitingCallback);
-      expect(session.state.providerStatus, 'TIMED_OUT');
-      // One status query to catch a late approval — never a poll window.
-      expect(payments.gtPayStatusIds, hasLength(1));
-      expect(services.calls, isEmpty);
-    });
+    test(
+      'expired approval window stops polling and lands on timed-out',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final payments = _FakePaymentsRepository();
+        final services = _RecordingServices();
+        final session = PaymentSessionNotifier(
+          payments,
+          PendingPaymentStore(prefs),
+          services,
+          (_) async => true,
+          () => _user,
+          gtPayExpireAfter: Duration.zero,
+        );
+        final started = await session.beginPayment(
+          _ghanaAirtime(),
+          method: PaymentMethod.mobileMoney,
+          momoNumber: '0244000000',
+        );
+        expect(started, isTrue);
+        await pumpEventQueue();
+        expect(session.state.phase, PaymentPhase.awaitingCallback);
+        expect(session.state.providerStatus, 'TIMED_OUT');
+        // One status query to catch a late approval — never a poll window.
+        expect(payments.gtPayStatusIds, hasLength(1));
+        expect(services.calls, isEmpty);
+      },
+    );
 
     test('PaymentDeepLinkHandler parses ExpressPay redirect-url callbacks', () {
       final uri = Uri.parse(
@@ -757,29 +774,31 @@ void main() {
       );
     });
 
-    test('handleReturn reconciles shop order when orderId is shop orderNumber',
-        () async {
-      final (session, payments, _) = await _session();
-      payments.queue.add(const PaymentQueryResult(status: 'PAID'));
-      await session.beginPayment(
-        PendingPayment.shopOrder(
-          reference: 'LDP-SHOP-1',
-          clientReference: 'LDP-test-pf-4',
-          orderId: 'mongo-ord-1',
-          orderNumber: 'LPS261116000099',
-          total: 120,
-          currency: 'GHS',
-        ),
-      );
-      await session.handleReturn(
-        status: 'success',
-        orderId: 'LPS261116000099',
-        token: 'present',
-      );
+    test(
+      'handleReturn reconciles shop order when orderId is shop orderNumber',
+      () async {
+        final (session, payments, _) = await _session();
+        payments.queue.add(const PaymentQueryResult(status: 'PAID'));
+        await session.beginPayment(
+          PendingPayment.shopOrder(
+            reference: 'LDP-SHOP-1',
+            clientReference: 'LDP-test-pf-4',
+            orderId: 'mongo-ord-1',
+            orderNumber: 'LPS261116000099',
+            total: 120,
+            currency: 'GHS',
+          ),
+        );
+        await session.handleReturn(
+          status: 'success',
+          orderId: 'LPS261116000099',
+          token: 'present',
+        );
 
-      expect(payments.queryCalls, 1);
-      expect(session.state.phase, PaymentPhase.completed);
-      expect(session.state.shopOrderNumber, 'LPS261116000099');
-    });
+        expect(payments.queryCalls, 1);
+        expect(session.state.phase, PaymentPhase.completed);
+        expect(session.state.shopOrderNumber, 'LPS261116000099');
+      },
+    );
   });
 }
